@@ -22,6 +22,8 @@ export type QuipKind = keyof typeof LINES
 
 export function quip(kind: QuipKind, seed: number, vars: Record<string, string | number> = {}): string {
   const list = LINES[kind]
-  const line = list[Math.abs(seed) % list.length]
+  let line: string = list[Math.abs(seed) % list.length]
+  // No name to use (solo: the donkey's talking to you): "Feeling lucky, {name}?" becomes "Feeling lucky?"
+  if (vars.name === '') line = line.replace(/, \{name\}/g, '')
   return line.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''))
 }

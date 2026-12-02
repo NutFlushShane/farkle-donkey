@@ -32,6 +32,9 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
   const { players, current, turnPhase, event, settings } = state
   const player = players[current]
   const isBot = !!player.bot
+  // Online, my seat; solo, the one person at the table. Either way the table says "Your turn".
+  const mine = you === undefined ? !isBot && players.filter(p => !p.bot).length === 1 : you === current
+  const name = mine && you === undefined ? '' : player.name
   const away = isBot || remote
   const interactive = !away && !state.handoff && !settling
 
@@ -92,8 +95,8 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
     if (toBeat !== null) line = quip('final', seed, { score: (toBeat + 50 - player.score).toLocaleString() })
     else if (justBanked) {
       mood = 'happy'
-      line = `${players[event.player].name} banked ${event.points.toLocaleString()}. ${isBot ? quip('readyBot', seed) : quip('ready', seed, { name: player.name })}`
-    } else line = isBot ? quip('readyBot', seed) : quip('ready', seed, { name: player.name })
+      line = `${players[event.player].name} banked ${event.points.toLocaleString()}. ${isBot ? quip('readyBot', seed) : quip('ready', seed, { name })}`
+    } else line = isBot ? quip('readyBot', seed) : quip('ready', seed, { name })
   } else if (activeHint) {
     mood = 'think'
     line = activeHint.action === 'bank' ? 'I’d keep these and bank it.' : `I’d keep these and roll ${diceToRoll(state)}.`
@@ -160,7 +163,7 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
       <main key={farkled ? `f${state.rollSeq}` : 'table'} className={`felt relative flex min-h-0 flex-1 flex-col rounded-[28px] px-4 pt-4 pb-3 ${farkled ? 'felt-shake' : ''}`}>
         <div className="flex items-start justify-between gap-3" data-pot>
           <div className="min-w-0">
-            <p className="eyebrow truncate text-sand/80">{you === current ? 'Your turn' : `${player.name}’s turn`}</p>
+            <p className="eyebrow truncate text-sand/80">{mine ? 'Your turn' : `${player.name}’s turn`}</p>
             <p className={`num font-display text-[44px] leading-none font-semibold transition-colors ${farkled ? 'text-rust line-through decoration-2' : total ? 'text-brass-bright' : 'text-cream/40'}`}>
               <CountUp value={farkled ? state.turnScore : total} />
             </p>

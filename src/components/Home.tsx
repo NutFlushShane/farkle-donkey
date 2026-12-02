@@ -77,7 +77,7 @@ function Continue({ state, onClick }: { state: GameState; onClick: () => void })
         ))}
       </span>
       <span className="mt-4 flex h-12 items-center justify-center rounded-2xl bg-gradient-to-b from-brass-bright to-brass text-[17px] font-bold text-walnut shadow-[0_6px_20px_rgba(217,178,111,0.3),inset_0_1px_0_rgba(255,255,255,0.6)] transition-transform group-active:scale-[0.98]">
-        {p.bot ? 'Continue →' : `Continue · ${p.name}’s turn →`}
+        {p.bot || state.players.filter(x => !x.bot).length === 1 ? 'Continue →' : `Continue · ${p.name}’s turn →`}
       </span>
     </button>
   )
