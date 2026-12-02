@@ -160,7 +160,7 @@ function PickName({ onDone }: { onDone: (p: PlayerName) => void }) {
     <Shell right={<button onClick={() => signOutEverywhere()} className="eyebrow rounded-full bg-walnut-2 px-3 py-1.5 text-sand hover:text-cream">Sign out</button>}>
       <Hero eyebrow="One more thing" title="Pick a player name" sub="Friends find you by it, so keep it short." />
       <form className={card} onSubmit={e => { e.preventDefault(); if (ok) save() }}>
-        <input value={handle} onChange={e => setHandle(e.target.value)} maxLength={16} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="e.g. joanie" aria-label="Player name" className={input} />
+        <input value={handle} onChange={e => setHandle(e.target.value)} maxLength={16} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="e.g. Joanie" aria-label="Player name" className={input} />
         <p className="mt-2 text-[12px] text-muted">3–16 letters, numbers or _. You can’t change it later.</p>
         <button disabled={busy || !ok} className={`${primary} mt-3`}>That’s me →</button>
         <Problem text={error} />

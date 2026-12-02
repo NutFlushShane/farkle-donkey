@@ -30,7 +30,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # Not npm ci: npm wrongly reports packages bundled inside @aws-amplify/data-construct as missing from the lock.
+      - run: npm install --no-audit --no-fund
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::213180002117:role/farkle-donkey-github-deploy
