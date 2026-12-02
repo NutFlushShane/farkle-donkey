@@ -12,7 +12,12 @@ npm run build    # production build
 npm run start    # start production server
 npm run lint     # ESLint
 npx tsc --noEmit # type-check without building
+FARKLE_GOOGLE=off npx ampx sandbox   # personal cloud backend for dev; writes amplify_outputs.json
 ```
+
+`amplify_outputs.json` is generated (gitignored) and `src/lib/online.ts` imports it, so `npm run build` needs a
+sandbox or `npx ampx generate outputs --branch main --app-id d37gblyi2e62l1` first.
+`FARKLE_GOOGLE=off` leaves Google sign-in out of the sandbox (it has no Google secrets); email codes still work.
 
 No test runner is configured yet.
 
@@ -22,11 +27,21 @@ Next.js 16 App Router, static export (`output: "export"`). TypeScript, Tailwind 
 
 - `src/app/` — App Router root. `layout.tsx` is the root layout; `page.tsx` is the home route. Icons and the OG image are static PNGs in `src/app/`; `manifest.ts` is the PWA manifest.
 - `src/lib/` — pure game logic: `farkle.ts` (scoring), `game.ts` (reducer; dice values arrive on the action), `bot.ts` (computer opponent, expected-value table), `sfx.ts` (WebAudio synth), `storage.ts`, `quips.ts`.
-- `src/components/` — `FarkleGame.tsx` (root: persistence, bot driver, sounds), `Board.tsx` (game screen), `Dice.tsx` (CSS 3D dice), `Setup.tsx`, `Screens.tsx` (handoff, game over), `ui.tsx`, `fx.tsx`.
+- `src/components/` — `FarkleGame.tsx` (root: persistence, bot driver), `useTableFx.ts` (dice settle, sounds), `Board.tsx` (game screen), `Dice.tsx` (CSS 3D dice), `Setup.tsx`, `Screens.tsx` (handoff, game over), `ui.tsx`, `fx.tsx`.
+- Online play (`/online/`, client-only): `Online.tsx` (sign-in, player name, lobby), `OnlineGame.tsx` (one game: subscribe, send moves), `src/lib/online.ts` (Amplify client).
+- `amplify/` — Amplify Gen 2 backend: Cognito (email one-time code + Google), AppSync/DynamoDB models `Player` (unique player name) and `Game` (readable by its players only). Clients never write models: every write is a custom mutation handled by `functions/farkle-api`, which rolls the dice server-side and runs `src/lib/game.ts`'s reducer, with a version check on each update. AppSync returns `Game.playerIds` as bare `sub`s though they're stored as `sub::username`; compare users by `sub`.
 - `src/` path alias `@/*` maps to `src/*`.
 - Brand matches prosperdonkey.com: Newsreader / Instrument Sans / JetBrains Mono via `next/font/google`; colour tokens in `globals.css` `@theme`. Donkey art in `public/` is cut from the website's `public/brand/donk-*.png`.
 - Tailwind CSS v4 with PostCSS (`postcss.config.mjs`). Uses the new `@tailwindcss/postcss` plugin — no `tailwind.config` file.
 - ESLint flat config (`eslint.config.mjs`) with `eslint-config-next/core-web-vitals` and `eslint-config-next/typescript`.
+
+## Deploying
+
+Pushing to `main` deploys: `.github/workflows/deploy.yml` assumes the `farkle-donkey-github-deploy` IAM role (GitHub
+OIDC, `main` only), runs `ampx pipeline-deploy` for the backend, builds, and uploads `out/` to the manual-deploy
+Amplify app `d37gblyi2e62l1` (farkle.prosperdonkey.com). Google sign-in reads SSM SecureStrings
+`/amplify/shared/d37gblyi2e62l1/GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`; the Google OAuth client's redirect URI
+is `https://09454e767f63d01bcb2b.auth.us-east-1.amazoncognito.com/oauth2/idpresponse`.
 
 ## After a release players would notice
 

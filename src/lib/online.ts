@@ -1,0 +1,91 @@
+'use client'
+
+// Online play: sign-in, player names and the game API. Only the /online page loads this.
+
+import { Amplify } from 'aws-amplify'
+import { autoSignIn, confirmSignIn, confirmSignUp, getCurrentUser, resendSignUpCode, signIn, signInWithRedirect, signOut, signUp } from 'aws-amplify/auth'
+import 'aws-amplify/auth/enable-oauth-listener'
+import { generateClient } from 'aws-amplify/data'
+import outputs from '../../amplify_outputs.json'
+import type { Schema } from '../../amplify/data/resource'
+import type { GameState } from './game'
+
+Amplify.configure(outputs)
+
+export const client = generateClient<Schema>()
+
+export type Game = Schema['Game']['type']
+export type PlayerName = Schema['Player']['type']
+export type MoveAction = 'roll' | 'bank' | 'end' | 'rematch' | 'resign'
+
+// Game.playerIds and Game.turn hold just the sub; Player.userId holds "sub::username".
+export const sameUser = (a: string, b: string) => a.split('::')[0] === b.split('::')[0]
+
+export const parseState = (g: Game): GameState => (typeof g.state === 'string' ? JSON.parse(g.state) : g.state) as GameState
+
+// The same "sub::username" string the backend's owner rules store in Game.playerIds.
+export async function currentUserId(): Promise<string | null> {
+  try {
+    const u = await getCurrentUser()
+    return `${u.userId}::${u.username}`
+  } catch {
+    return null
+  }
+}
+
+export const signInWithGoogle = () => signInWithRedirect({ provider: 'Google' })
+export const signOutEverywhere = () => signOut()
+
+// Email code sign-in. New addresses get an account on the way. Sign-up goes first: the user pool hides
+// whether an address exists from sign-in (it answers with a code prompt either way), but not from sign-up.
+export async function sendEmailCode(email: string): Promise<'signin' | 'signup'> {
+  try {
+    await signUp({ username: email, options: { userAttributes: { email }, autoSignIn: { authFlowType: 'USER_AUTH' } } })
+    return 'signup'
+  } catch (e) {
+    if ((e as Error).name !== 'UsernameExistsException') throw e
+  }
+  try {
+    await signIn({ username: email, options: { authFlowType: 'USER_AUTH', preferredChallenge: 'EMAIL_OTP' } })
+    return 'signin'
+  } catch (e) {
+    // Signed up before but never entered the code.
+    if ((e as Error).name !== 'UserNotConfirmedException') throw e
+    await resendSignUpCode({ username: email })
+    return 'signup'
+  }
+}
+
+export async function confirmEmailCode(email: string, code: string, mode: 'signin' | 'signup') {
+  if (mode === 'signin') {
+    const { isSignedIn } = await confirmSignIn({ challengeResponse: code })
+    if (!isSignedIn) throw new Error('That code didn’t work')
+    return
+  }
+  await confirmSignUp({ username: email, confirmationCode: code })
+  await autoSignIn()
+}
+
+// ---------------------------------------------------------------------------
+
+function unwrap<T>(res: { data?: T | null; errors?: { message: string }[] }): T {
+  if (res.errors?.length) throw new Error(res.errors[0].message)
+  if (!res.data) throw new Error('Something went wrong')
+  return res.data
+}
+
+export async function myPlayerName(userId: string): Promise<PlayerName | null> {
+  const res = await client.models.Player.listPlayerByUserId({ userId })
+  if (res.errors?.length) throw new Error(res.errors[0].message)
+  return res.data[0] ?? null
+}
+
+export const claimHandle = async (handle: string) => unwrap(await client.mutations.claimHandle({ handle })) as PlayerName
+
+export const newGame = async (opponent: string, target: number, openingMin: number) =>
+  unwrap(await client.mutations.newGame({ opponent, target, openingMin })) as Game
+
+export const sendMove = async (game: Game, action: MoveAction, keep: number[] = []) =>
+  unwrap(await client.mutations.move({ gameId: game.id, action, keep, version: game.version })) as Game
+
+export const fetchGame = async (id: string) => (await client.models.Game.get({ id })).data
