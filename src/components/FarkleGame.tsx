@@ -7,9 +7,9 @@ import { initialState, reducer, type GameState } from '@/lib/game'
 import { buzz, setMuted, sfx } from '@/lib/sfx'
 import { KEYS, readStored, useStored, writeStored } from '@/lib/storage'
 import Board from './Board'
-import { useReducedMotion } from './fx'
 import { GameOver, Handoff } from './Screens'
 import Setup from './Setup'
+import { useTableFx } from './useTableFx'
 import { RulesSheet, Sheet } from './ui'
 
 function track(name: string, params: Record<string, unknown>) {
@@ -18,9 +18,7 @@ function track(name: string, params: Record<string, unknown>) {
 
 export default function FarkleGame() {
   const [state, dispatch] = useReducer(reducer, initialState)
-  const reduced = useReducedMotion()
-  const rollMs = reduced ? 0 : 950
-  const settleMs = reduced ? 120 : rollMs + 5 * 55 + 50
+  const { settling, rollMs } = useTableFx(state)
 
   const muted = useStored(KEYS.muted) === '1'
   useEffect(() => setMuted(muted), [muted])
@@ -49,43 +47,6 @@ export default function FarkleGame() {
     }
     writeStored(KEYS.game, state.phase === 'setup' ? null : JSON.stringify(state))
   }, [state])
-
-  // ---------------------------------------------------------------- dice settle after each roll
-  const [settledSeq, setSettledSeq] = useState(0)
-  const settling = state.rollSeq > 0 && settledSeq !== state.rollSeq
-  useEffect(() => {
-    if (!settling) return
-    const t = setTimeout(() => setSettledSeq(state.rollSeq), settleMs)
-    return () => clearTimeout(t)
-  }, [settling, state.rollSeq, settleMs])
-
-  // ---------------------------------------------------------------- sound & haptics for game events
-  const heard = useRef(state.event.seq)
-  useEffect(() => {
-    const e = state.event
-    if (e.seq === heard.current) return
-    heard.current = e.seq
-    if (e.kind === 'bank') { sfx.bank(); buzz(30) }
-    if (e.kind === 'hot') { sfx.hot(); buzz([20, 40, 20, 40, 60]) }
-    if (e.kind === 'win') {
-      sfx.win()
-      buzz([60, 60, 120])
-      track('game_over', { winner_is_bot: !!state.players[e.player].bot, players: state.players.length })
-    }
-  }, [state.event, state.players])
-
-  useEffect(() => {
-    if (state.rollSeq) sfx.roll(state.dice.filter(d => d.status !== 'held').length)
-    // The roll sound belongs to the roll, nothing else.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.rollSeq])
-
-  const farkleShown = state.turnPhase === 'farkled' && !settling
-  useEffect(() => {
-    if (!farkleShown) return
-    sfx.bray()
-    buzz([80, 50, 160])
-  }, [farkleShown])
 
   // ---------------------------------------------------------------- the bot plays its turns
   const bot = state.phase === 'playing' ? state.players[state.current]?.bot : null

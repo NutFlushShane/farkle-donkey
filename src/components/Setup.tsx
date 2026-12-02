@@ -168,6 +168,9 @@ export default function Setup({ onStart, onRules }: { onStart: (t: Table) => voi
       >
         Deal me in →
       </button>
+      <a href="/online/" className="fade-up mt-2 block py-2 text-center text-[15px] font-medium text-sand hover:text-cream" style={{ animationDelay: '300ms' }}>
+        Play a friend online →
+      </a>
     </div>
   )
 }

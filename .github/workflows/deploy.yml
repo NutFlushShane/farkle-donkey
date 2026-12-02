@@ -1,0 +1,59 @@
+# Push to main: deploy the Amplify backend (auth, data, farkle-api), then build the static site against it
+# and upload it to the farkle-donkey Amplify app (farkle.prosperdonkey.com).
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  APP_ID: d37gblyi2e62l1
+  BRANCH: main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::213180002117:role/farkle-donkey-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy backend
+        run: npx ampx pipeline-deploy --branch "$BRANCH" --app-id "$APP_ID"
+      - name: Write amplify_outputs.json
+        run: npx ampx generate outputs --branch "$BRANCH" --app-id "$APP_ID"
+
+      - run: npm run lint
+      - run: npm run build
+
+      - name: Upload site
+        run: |
+          (cd out && zip -qr ../site.zip .)
+          read -r JOB URL < <(aws amplify create-deployment --app-id "$APP_ID" --branch-name "$BRANCH" --query '[jobId,zipUploadUrl]' --output text)
+          curl -sSf -X PUT -T site.zip "$URL"
+          aws amplify start-deployment --app-id "$APP_ID" --branch-name "$BRANCH" --job-id "$JOB" > /dev/null
+          for _ in $(seq 60); do
+            STATUS=$(aws amplify get-job --app-id "$APP_ID" --branch-name "$BRANCH" --job-id "$JOB" --query job.summary.status --output text)
+            echo "job $JOB: $STATUS"
+            case "$STATUS" in SUCCEED) exit 0 ;; FAILED|CANCELLED) exit 1 ;; esac
+            sleep 5
+          done
+          exit 1

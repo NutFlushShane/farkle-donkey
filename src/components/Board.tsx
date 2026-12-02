@@ -23,13 +23,15 @@ interface BoardProps {
   onRules: () => void
   onMenu: () => void
   onRoll: () => void
+  remote?: boolean // online: the player to move is on another phone
 }
 
-export default function Board({ state, dispatch, settling, rollMs, muted, onToggleMute, onRules, onMenu, onRoll }: BoardProps) {
+export default function Board({ state, dispatch, settling, rollMs, muted, onToggleMute, onRules, onMenu, onRoll, remote = false }: BoardProps) {
   const { players, current, turnPhase, event, settings } = state
   const player = players[current]
   const isBot = !!player.bot
-  const interactive = !isBot && !state.handoff && !settling
+  const away = isBot || remote
+  const interactive = !away && !state.handoff && !settling
 
   const live = liveDice(state)
   const rolled = live.map(d => d.value)
@@ -140,7 +142,7 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
       <div className="relative z-10 flex flex-none items-end gap-2 pt-2">
         <div className="bubble mb-3 ml-auto max-w-[78%] rounded-2xl rounded-br-md bg-cream px-3.5 py-2 text-[14px] leading-snug font-medium text-walnut shadow-lg" key={line} role="status" aria-live="polite">
           {line}
-          {selecting && !isBot && !activeHint && (
+          {selecting && !away && !activeHint && (
             <button onClick={askDonkey} className="ml-2 inline-flex items-center rounded-full bg-walnut px-2 py-0.5 align-middle text-[11px] font-semibold text-brass-bright">
               Ask me
             </button>
@@ -209,8 +211,8 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
           {breakdown && breakdown.dead.length > 0 && (
             <span className="rounded-full bg-rust/80 px-2.5 py-1 text-[12px] text-cream">{breakdown.dead.join(', ')} won’t score</span>
           )}
-          {!breakdown && selecting && !isBot && <span className="text-[12px] text-sand/60">Tap the scoring dice to keep them</span>}
-          {turnPhase === 'ready' && !isBot && !settling && <span className="text-[12px] text-sand/60">Tap the table or hit Roll</span>}
+          {!breakdown && selecting && !away && <span className="text-[12px] text-sand/60">Tap the scoring dice to keep them</span>}
+          {turnPhase === 'ready' && !away && !settling && <span className="text-[12px] text-sand/60">Tap the table or hit Roll</span>}
         </div>
 
         {farkled && (
@@ -230,7 +232,7 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
 
       {/* actions */}
       <footer className="flex flex-none gap-2.5 pt-3">
-        {isBot ? (
+        {away ? (
           <div className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-walnut-2/80 text-sand ring-1 ring-sand/10">
             <Avatar player={player} size={24} />
             <span className="text-[15px]">{player.name} is playing</span>
