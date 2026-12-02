@@ -18,8 +18,10 @@ export type Game = Schema['Game']['type']
 export type PlayerName = Schema['Player']['type']
 export type MoveAction = 'roll' | 'bank' | 'end' | 'rematch' | 'resign'
 
-// Game.playerIds and Game.turn hold just the sub; Player.userId holds "sub::username".
-export const sameUser = (a: string, b: string) => a.split('::')[0] === b.split('::')[0]
+// Player.userId holds "sub::username", but AppSync returns Game.playerIds as just the username (the part after
+// the last "::": a UUID for email sign-ins, google_<id> for Google), and Game.turn stores the same. Match on it.
+const userOf = (id: string) => id.split('::').pop()
+export const sameUser = (a: string, b: string) => userOf(a) === userOf(b)
 
 export const parseState = (g: Game): GameState => (typeof g.state === 'string' ? JSON.parse(g.state) : g.state) as GameState
 

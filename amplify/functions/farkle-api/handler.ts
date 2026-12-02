@@ -29,7 +29,6 @@ export const handler = async (event: Event) => {
   const identity = event.identity as { sub?: string; username?: string } | null
   if (!identity?.sub || !identity.username) throw new Error('Sign in to play online')
   const me = `${identity.sub}::${identity.username}`
-  const mySub = identity.sub
   const args = event.arguments as Record<string, unknown>
 
   // Amplify's resolver sends fieldName at the top level of the payload, not under `info` as the types say.
@@ -40,7 +39,7 @@ export const handler = async (event: Event) => {
     case 'newGame':
       return newGame(me, String(args.opponent ?? '').trim(), Number(args.target), Number(args.openingMin))
     case 'move':
-      return move(mySub, String(args.gameId), String(args.action), (args.keep as number[] | null) ?? [], Number(args.version))
+      return move(me, String(args.gameId), String(args.action), (args.keep as number[] | null) ?? [], Number(args.version))
     default:
       throw new Error(`Unknown operation ${field}`)
   }
@@ -87,17 +86,17 @@ async function newGame(me: string, opponent: string, target: number, openingMin:
     handles: players.map(p => p.handle),
     state: JSON.stringify(state),
     status: 'playing',
-    turn: subOf(host.userId),
+    turn: userOf(host.userId),
     version: 1,
   })
   if (errors?.length || !data) throw new Error(errors?.[0].message ?? 'Could not start the game')
   return out(data)
 }
 
-async function move(mySub: string, gameId: string, action: string, keep: number[], version: number) {
+async function move(me: string, gameId: string, action: string, keep: number[], version: number) {
   const { data: game } = await client.models.Game.get({ id: gameId })
   if (!game) throw new Error('Game not found')
-  const seat = game.playerIds.findIndex(id => subOf(id) === mySub)
+  const seat = game.playerIds.findIndex(id => userOf(id) === userOf(me))
   if (seat < 0) throw new Error('Not your game')
   if (game.version !== version) throw new Error('STALE')
 
@@ -143,7 +142,7 @@ async function move(mySub: string, gameId: string, action: string, keep: number[
           id: game.id,
           state: JSON.stringify(s),
           status: s.phase === 'over' ? 'over' : 'playing',
-          turn: s.phase === 'playing' ? subOf(game.playerIds[s.current]) : null,
+          turn: s.phase === 'playing' ? userOf(game.playerIds[s.current]) : null,
           version: version + 1,
         },
         condition: { version: { eq: version } },
@@ -161,8 +160,9 @@ async function move(mySub: string, gameId: string, action: string, keep: number[
 // No pass-the-phone screens online: everyone has their own.
 const online = (s: GameState): GameState => ({ ...s, handoff: false })
 
-// Owner values are stored as "sub::username" but AppSync hands them back as just the sub.
-const subOf = (id: string) => id.split('::')[0]
+// Owner values are stored as "sub::username", but AppSync hands back only the part after the last "::"
+// (the username: a UUID for email sign-ins, google_<id> for Google). Match users on that part.
+const userOf = (id: string) => id.split('::').pop() as string
 
 // state is AWSJSON: hand AppSync the object, or it encodes the JSON string a second time.
 const out = (g: Game) => ({ ...g, state: parseState(g) })
