@@ -1,13 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { reducer, type Action, type GameState } from '@/lib/game'
 import { client, fetchGame, parseState, sameUser, sendMove, type Game, type MoveAction } from '@/lib/online'
 import { buzz, setMuted, sfx } from '@/lib/sfx'
 import { KEYS, useStored, writeStored } from '@/lib/storage'
 import Board, { Btn } from './Board'
 import { GameOver } from './Screens'
-import { RulesSheet, Sheet } from './ui'
+import { MenuItem, RulesSheet, Sheet } from './ui'
 import { useTableFx } from './useTableFx'
 
 const newer = (a: Game | null | undefined, b: Game | null | undefined) => (!b ? a : !a || b.version >= a.version ? b : a)
@@ -65,6 +65,19 @@ function Table({ game, me, onGame, onBack }: { game: Game; me: string; onGame: (
   const [error, setError] = useState<string | null>(null)
   const seat = game.playerIds.findIndex(id => sameUser(id, me))
   const remote = state.phase === 'playing' && state.current !== seat
+  const mine = state.phase === 'playing' && !remote
+
+  // The dice just came back to me: chime, buzz, and say so in the tab.
+  const wasMine = useRef(mine)
+  useEffect(() => {
+    if (mine && !wasMine.current) {
+      sfx.turn()
+      buzz([40, 60, 40])
+    }
+    wasMine.current = mine
+    document.title = mine ? 'Your turn · Farkle' : 'Farkle — Prosper Donkey'
+  }, [mine])
+  useEffect(() => () => { document.title = 'Farkle — Prosper Donkey' }, [])
 
   const send = async (action: MoveAction, keep: number[] = []) => {
     if (pending) return
@@ -120,9 +133,11 @@ function Table({ game, me, onGame, onBack }: { game: Game; me: string; onGame: (
           onMenu={() => setMenuOpen(true)}
           onRoll={roll}
           remote={remote}
+          you={seat}
+          back={{ label: 'Your games', onClick: onBack }}
         />
       )}
-      {state.phase === 'over' && <GameOver state={state} onRematch={() => send('rematch')} onNewTable={onBack} />}
+      {state.phase === 'over' && <GameOver state={state} onRematch={() => send('rematch')} onNewTable={onBack} newLabel="Your games" onHome={onBack} you={seat} />}
 
       {error && (
         <button onClick={() => setError(null)} className="fade-up fixed inset-x-4 bottom-24 z-40 mx-auto max-w-sm rounded-2xl bg-rust px-4 py-3 text-center text-[14px] font-medium text-cream shadow-xl">
@@ -134,28 +149,16 @@ function Table({ game, me, onGame, onBack }: { game: Game; me: string; onGame: (
 
       <Sheet open={menuOpen} onClose={closeMenu} title="Table">
         <div className="space-y-2">
-          <MenuItem onClick={onBack} title="Your games" sub="Back to the list" />
+          <MenuItem onClick={onBack} title="Your games" sub="Back to the list. This game waits for you." />
           <MenuItem onClick={() => { closeMenu(); setRulesOpen(true) }} title="How to play" sub="Scoring and rules" />
           {state.phase === 'playing' &&
             (confirmResign ? (
-              <MenuItem onClick={() => { closeMenu(); send('resign') }} title="Yes, resign" sub="Tap again to hand over the pot" />
+              <MenuItem tone="rust" onClick={() => { closeMenu(); send('resign') }} title="Yes, resign" sub="They win. You can’t undo this." />
             ) : (
               <MenuItem onClick={() => setConfirmResign(true)} title="Resign" sub="End the game. They win." />
             ))}
         </div>
       </Sheet>
     </>
-  )
-}
-
-function MenuItem({ title, sub, onClick }: { title: string; sub: string; onClick: () => void }) {
-  return (
-    <button onClick={onClick} className="flex w-full items-center justify-between rounded-2xl bg-walnut-2 px-4 py-3.5 text-left transition-colors hover:bg-walnut-3">
-      <span>
-        <span className="block font-semibold">{title}</span>
-        <span className="block text-[13px] text-muted">{sub}</span>
-      </span>
-      <span className="text-sand">→</span>
-    </button>
   )
 }

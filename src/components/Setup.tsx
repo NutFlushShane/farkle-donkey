@@ -2,39 +2,151 @@
 
 import { useState } from 'react'
 import { DEFAULT_SETTINGS, type BotLevel, type SeatConfig, type Settings } from '@/lib/game'
-import { KEYS, useStored } from '@/lib/storage'
-import { Ears } from './Dice'
-import { Avatar } from './ui'
+import { KEYS, readStored, useStored, writeStored } from '@/lib/storage'
+import { Avatar, HouseRules, Page, card, field, pill, primary } from './ui'
+
+export type Mode = 'solo' | 'pass'
 
 const LEVELS: BotLevel[] = ['easy', 'normal', 'stubborn']
-const BOT_NAMES: Record<BotLevel, string> = { easy: 'Burro', normal: 'Donkey', stubborn: 'Ol’ Stubborn' }
+export const BOT_NAMES: Record<BotLevel, string> = { easy: 'Burro', normal: 'Donkey', stubborn: 'Ol’ Stubborn' }
 const LEVEL_LABEL: Record<BotLevel, string> = { easy: 'Easy', normal: 'Normal', stubborn: 'Stubborn' }
-const TARGETS = [2_500, 5_000, 10_000]
+const LEVEL_BLURB: Record<BotLevel, string> = {
+  easy: 'Grabs points and banks early',
+  normal: 'Plays the odds, a touch careful',
+  stubborn: 'Plays the odds all the way',
+}
 
 interface Table {
   seats: SeatConfig[]
   settings: Settings
 }
 
-const DEFAULT_TABLE: Table = {
-  seats: [{ name: '', bot: null }, { name: BOT_NAMES.normal, bot: 'normal' }],
-  settings: DEFAULT_SETTINGS,
+interface Solo {
+  name: string
+  level: BotLevel
+  settings: Settings
 }
 
-function parseTable(raw: string | null): Table | null {
+function parse<T>(raw: string | null, ok: (t: T) => boolean): T | null {
   try {
-    const t = raw ? (JSON.parse(raw) as Table) : null
-    return t && Array.isArray(t.seats) && t.seats.length && t.settings ? t : null
+    const t = raw ? (JSON.parse(raw) as T) : null
+    return t && ok(t) ? t : null
   } catch {
     return null
   }
 }
 
-export default function Setup({ onStart, onRules }: { onStart: (t: Table) => void; onRules: () => void }) {
-  // Last table is remembered; edits live in `draft` until the game starts.
-  const saved = parseTable(useStored(KEYS.table))
+const okTable = (t: Table) => Array.isArray(t.seats) && t.seats.length > 0 && !!t.settings
+// The one table remembered before the two modes had their own.
+const legacy = () => parse<Table>(readStored(KEYS.table), okTable)
+
+function soloDefault(): Solo {
+  const old = legacy()
+  return {
+    name: old?.seats.find(s => !s.bot)?.name ?? '',
+    level: old?.seats.find(s => s.bot)?.bot ?? 'normal',
+    settings: old?.settings ?? DEFAULT_SETTINGS,
+  }
+}
+
+function passDefault(): Table {
+  const old = legacy()
+  if (old && old.seats.filter(s => !s.bot).length >= 2) return old
+  return { seats: [{ name: old?.seats.find(s => !s.bot)?.name ?? '', bot: null }, { name: '', bot: null }], settings: old?.settings ?? DEFAULT_SETTINGS }
+}
+
+export default function Setup({ mode, onStart, onBack, onRules }: { mode: Mode; onStart: (t: Table) => void; onBack: () => void; onRules: () => void }) {
+  return (
+    <Page back={{ label: 'Home', onClick: onBack }} right={<button onClick={onRules} className={pill}>How to play</button>}>
+      {mode === 'solo' ? <SoloSetup onStart={onStart} /> : <PassSetup onStart={onStart} />}
+    </Page>
+  )
+}
+
+function Title({ eyebrow, title, sub }: { eyebrow: string; title: string; sub: string }) {
+  return (
+    <section className="fade-up mt-5 mb-5">
+      <p className="eyebrow mb-2 text-brass">{eyebrow}</p>
+      <h1 className="font-display text-[40px] leading-none font-semibold tracking-tight">{title}</h1>
+      <p className="mt-2 font-display text-lg text-sand italic">{sub}</p>
+    </section>
+  )
+}
+
+function Deal({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <>
+      <div className="flex-1" />
+      <button onClick={onClick} className={`${primary} fade-up mt-5 h-15 text-xl`} style={{ animationDelay: '240ms' }}>
+        {label}
+      </button>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+
+function SoloSetup({ onStart }: { onStart: (t: Table) => void }) {
+  const saved = parse<Solo>(useStored(KEYS.solo), t => !!t.level && !!t.settings)
+  const [draft, setDraft] = useState<Solo | null>(null)
+  const solo = draft ?? saved ?? soloDefault()
+  const update = (s: Partial<Solo>) => setDraft({ ...solo, ...s })
+
+  const start = () => {
+    writeStored(KEYS.solo, JSON.stringify(solo))
+    onStart({
+      seats: [{ name: solo.name.trim() || 'You', bot: null }, { name: BOT_NAMES[solo.level], bot: solo.level }],
+      settings: solo.settings,
+    })
+  }
+
+  return (
+    <>
+      <Title eyebrow="Solo" title="vs. the Donkey" sub="First to the target takes the pot." />
+
+      <section className={card}>
+        <label className="eyebrow mb-2 block text-muted" htmlFor="solo-name">Your name</label>
+        <input id="solo-name" value={solo.name} onChange={e => update({ name: e.target.value })} placeholder="You" maxLength={16} enterKeyHint="done" className={field} />
+      </section>
+
+      <section className={`${card} mt-3`} style={{ animationDelay: '80ms' }}>
+        <p className="eyebrow mb-3 text-muted">Pick your donkey</p>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Pick your donkey">
+          {LEVELS.map(level => {
+            const on = solo.level === level
+            return (
+              <button
+                key={level}
+                role="radio"
+                aria-checked={on}
+                onClick={() => update({ level })}
+                className={`flex flex-col items-center rounded-2xl px-1.5 pt-3 pb-2.5 text-center transition-all ${on ? 'bg-felt ring-2 ring-brass' : 'bg-walnut-2 ring-1 ring-sand/10 hover:bg-walnut-3'}`}
+              >
+                <Avatar player={{ name: BOT_NAMES[level], bot: level }} size={44} />
+                <span className="mt-2 text-[14px] leading-tight font-semibold">{BOT_NAMES[level]}</span>
+                <span className={`eyebrow mt-1 ${on ? 'text-brass-bright' : 'text-muted'}`}>{LEVEL_LABEL[level]}</span>
+              </button>
+            )
+          })}
+        </div>
+        <p className="mt-2.5 text-center text-[13px] text-sand" aria-live="polite">{BOT_NAMES[solo.level]}: {LEVEL_BLURB[solo.level].toLowerCase()}.</p>
+      </section>
+
+      <section className={`${card} mt-3`} style={{ animationDelay: '160ms' }}>
+        <HouseRules settings={solo.settings} onChange={settings => update({ settings })} />
+      </section>
+
+      <Deal onClick={start} label="Deal me in →" />
+    </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+
+function PassSetup({ onStart }: { onStart: (t: Table) => void }) {
+  const saved = parse<Table>(useStored(KEYS.pass), okTable)
   const [draft, setDraft] = useState<Table | null>(null)
-  const table = draft ?? saved ?? DEFAULT_TABLE
+  const table = draft ?? saved ?? passDefault()
   const { seats, settings } = table
 
   const update = (t: Partial<Table>) => setDraft({ ...table, ...t })
@@ -50,6 +162,7 @@ export default function Setup({ onStart, onRules }: { onStart: (t: Table) => voi
   const remove = (i: number) => update({ seats: seats.filter((_, j) => j !== i) })
 
   const start = () => {
+    writeStored(KEYS.pass, JSON.stringify(table))
     let human = 0
     const named = seats.map(s => {
       if (s.bot) return s
@@ -62,31 +175,10 @@ export default function Setup({ onStart, onRules }: { onStart: (t: Table) => voi
   let humanNo = 0
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <header className="relative z-20 flex items-center justify-between">
-        <span className="inline-flex items-center gap-1.5 text-sand">
-          <Ears className="h-4 w-4" />
-          <span className="font-display text-[15px] font-semibold">Prosper Donkey</span>
-        </span>
-        <button onClick={onRules} className="eyebrow rounded-full bg-walnut-2 px-3 py-1.5 text-sand hover:text-cream">How to play</button>
-      </header>
+    <>
+      <Title eyebrow="Pass & play" title="One phone, everyone" sub="Take turns. The phone tells you who’s up." />
 
-      {/* hero */}
-      <section className="relative mt-3 flex min-h-[236px] items-end justify-between">
-        <div className="fade-up relative z-10 pb-8">
-          <p className="eyebrow mb-2 text-brass">A game of nerve</p>
-          <h1 className="font-display text-[clamp(52px,17vw,68px)] leading-none font-semibold tracking-tight">Farkle</h1>
-          <p className="mt-2 font-display text-lg text-sand italic">Roll the dice.<br />Press your luck.</p>
-        </div>
-        <div className="pointer-events-none absolute -right-4 bottom-0 h-[226px] w-[min(196px,48vw)]">
-          <div className="absolute inset-x-4 bottom-4 top-10 rounded-full bg-felt/60 blur-3xl" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/donk-aces.webp" alt="The Prosper Donkey holding pocket aces" className="donk relative h-full w-full object-contain object-bottom" data-mood="idle" />
-        </div>
-      </section>
-
-      {/* seats */}
-      <section className="fade-up relative z-10 rounded-3xl bg-walnut/90 p-4 ring-1 ring-sand/10 backdrop-blur" style={{ animationDelay: '80ms' }}>
+      <section className={card}>
         <p className="eyebrow mb-3 text-muted">At the table</p>
         <ul className="space-y-2">
           {seats.map((seat, i) => {
@@ -100,7 +192,7 @@ export default function Setup({ onStart, onRules }: { onStart: (t: Table) => voi
                   <input
                     value={seat.name}
                     onChange={e => setSeat(i, { name: e.target.value })}
-                    placeholder={n === 1 ? 'Your name' : `Player ${n}`}
+                    placeholder={`Player ${n}`}
                     maxLength={16}
                     enterKeyHint="done"
                     aria-label={`Player ${n} name`}
@@ -112,7 +204,7 @@ export default function Setup({ onStart, onRules }: { onStart: (t: Table) => voi
                     {LEVEL_LABEL[seat.bot]} ↻
                   </button>
                 )}
-                {seats.length > 1 && (
+                {seats.length > 2 && (
                   <button onClick={() => remove(i)} className="grid h-8 w-8 place-items-center rounded-full text-muted hover:bg-walnut-3 hover:text-cream" aria-label={`Remove ${seat.name || `player ${n}`}`}>
                     ✕
                   </button>
@@ -127,52 +219,16 @@ export default function Setup({ onStart, onRules }: { onStart: (t: Table) => voi
             <button onClick={() => add('normal')} className="rounded-2xl border border-dashed border-brass/35 py-2.5 text-sm font-medium text-brass hover:border-brass/60 hover:text-brass-bright">+ Donkey bot</button>
           </div>
         )}
+        <p className="mt-2.5 text-[12px] text-muted">2 to 6 seats. Tap a bot’s level to change it.</p>
       </section>
 
-      {/* house rules */}
-      <section className="fade-up mt-3 rounded-3xl bg-walnut/90 p-4 ring-1 ring-sand/10" style={{ animationDelay: '160ms' }}>
-        <div className="flex items-center justify-between gap-3">
-          <p className="eyebrow whitespace-nowrap text-muted">Play to</p>
-          <div className="flex rounded-full bg-walnut-2 p-1">
-            {TARGETS.map(t => (
-              <button
-                key={t}
-                onClick={() => update({ settings: { ...settings, target: t } })}
-                className={`num rounded-full px-2.5 py-1.5 text-[13px] min-[380px]:px-3 font-semibold transition-colors ${settings.target === t ? 'bg-cream text-walnut' : 'text-sand'}`}
-              >
-                {t.toLocaleString()}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label className="mt-3 flex cursor-pointer items-center justify-between gap-3">
-          <span>
-            <span className="block text-[15px] font-medium">Opening 500</span>
-            <span className="block text-[12px] text-muted">Need 500 in one turn to get on the board</span>
-          </span>
-          <input
-            type="checkbox"
-            checked={settings.openingMin > 0}
-            onChange={e => update({ settings: { ...settings, openingMin: e.target.checked ? 500 : 0 } })}
-            className="peer sr-only"
-          />
-          <span className="relative h-7 w-12 flex-none rounded-full bg-walnut-3 transition-colors peer-checked:bg-felt peer-focus-visible:ring-2 peer-focus-visible:ring-brass after:absolute after:top-1 after:left-1 after:h-5 after:w-5 after:rounded-full after:bg-sand after:transition-transform peer-checked:after:translate-x-5 peer-checked:after:bg-cream" />
-        </label>
+      <section className={`${card} mt-3`} style={{ animationDelay: '120ms' }}>
+        <HouseRules settings={settings} onChange={s => update({ settings: s })} />
       </section>
 
-      <div className="flex-1" />
-      <button
-        onClick={start}
-        className="fade-up mt-4 h-15 w-full rounded-2xl bg-gradient-to-b from-brass-bright to-brass text-xl font-bold text-walnut shadow-[0_10px_30px_rgba(217,178,111,0.35),inset_0_1px_0_rgba(255,255,255,0.6)] transition-transform active:scale-[0.98]"
-        style={{ animationDelay: '240ms' }}
-      >
-        Deal me in →
-      </button>
-      <a href="/online/" className="fade-up mt-2 block py-2 text-center text-[15px] font-medium text-sand hover:text-cream" style={{ animationDelay: '300ms' }}>
-        Play a friend online →
-      </a>
-    </div>
+      <Deal onClick={start} label="Deal us in →" />
+    </>
   )
 }
 
-export type { Table }
+export type { Table, Solo }

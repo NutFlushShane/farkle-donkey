@@ -86,6 +86,12 @@ export const sfx = {
     tone(400, 0.88, 0.5, 'sawtooth', 0.09, 220)
   },
 
+  // Online: the other player passed you the dice.
+  turn() {
+    tone(784, 0, 0.16, 'triangle', 0.13)
+    tone(1175, 0.13, 0.32, 'triangle', 0.13)
+  },
+
   win() {
     ;[523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.12, 0.3, 'triangle', 0.14))
     tone(1047, 0.5, 0.8, 'triangle', 0.14)

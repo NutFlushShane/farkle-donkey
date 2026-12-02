@@ -1,24 +1,54 @@
 'use client'
 
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { decide } from '@/lib/bot'
 import { rollDice } from '@/lib/farkle'
 import { initialState, reducer, type GameState } from '@/lib/game'
 import { buzz, setMuted, sfx } from '@/lib/sfx'
 import { KEYS, readStored, useStored, writeStored } from '@/lib/storage'
 import Board from './Board'
+import Home from './Home'
 import { GameOver, Handoff } from './Screens'
-import Setup from './Setup'
+import Setup, { type Mode } from './Setup'
 import { useTableFx } from './useTableFx'
-import { RulesSheet, Sheet } from './ui'
+import { Credit, MenuItem, RulesSheet, Sheet } from './ui'
 
 function track(name: string, params: Record<string, unknown>) {
   ;(window as unknown as { gtag?: (...a: unknown[]) => void }).gtag?.('event', name, params)
 }
 
+type View = 'home' | Mode | 'table'
+const VIEWS: View[] = ['solo', 'pass', 'table']
+
+// ?play= in the URL is the screen, so the back button and a reload land where you expect.
+function useView() {
+  const [view, setView] = useState<View>('home')
+  useEffect(() => {
+    const read = () => {
+      const v = new URLSearchParams(location.search).get('play') as View | null
+      setView(v && VIEWS.includes(v) ? v : 'home')
+    }
+    read()
+    addEventListener('popstate', read)
+    return () => removeEventListener('popstate', read)
+  }, [])
+  const go = useCallback((v: View, how: 'push' | 'replace' = 'push') => {
+    const url = v === 'home' ? location.pathname : `?play=${v}`
+    if (how === 'push') history.pushState({ farkle: true }, '', url)
+    else history.replaceState(history.state, '', url)
+    setView(v)
+  }, [])
+  // Home is always one step back: step back if we came from it, or swap this screen for it.
+  const home = useCallback(() => (history.state?.farkle ? history.back() : go('home', 'replace')), [go])
+  return { view, go, home }
+}
+
+const modeOf = (s: GameState): Mode => (s.players.filter(p => !p.bot).length > 1 ? 'pass' : 'solo')
+
 export default function FarkleGame() {
   const [state, dispatch] = useReducer(reducer, initialState)
   const { settling, rollMs } = useTableFx(state)
+  const { view, go, home } = useView()
 
   const muted = useStored(KEYS.muted) === '1'
   useEffect(() => setMuted(muted), [muted])
@@ -48,10 +78,18 @@ export default function FarkleGame() {
     writeStored(KEYS.game, state.phase === 'setup' ? null : JSON.stringify(state))
   }, [state])
 
+  // A table link with no game behind it (reloaded after the game was cleared): go home.
+  const onTable = view === 'table' && state.phase !== 'setup'
+  useEffect(() => {
+    if (view !== 'table' || state.phase !== 'setup') return
+    const t = setTimeout(() => go('home', 'replace'), 50)
+    return () => clearTimeout(t)
+  }, [view, state.phase, go])
+
   // ---------------------------------------------------------------- the bot plays its turns
   const bot = state.phase === 'playing' ? state.players[state.current]?.bot : null
   useEffect(() => {
-    if (!bot || settling || state.handoff || menuOpen) return
+    if (!bot || !onTable || settling || state.handoff || menuOpen) return
     let t: ReturnType<typeof setTimeout>
     if (state.turnPhase === 'ready') {
       t = setTimeout(() => dispatch({ type: 'ROLL', values: rollDice(6) }), 900)
@@ -67,7 +105,7 @@ export default function FarkleGame() {
       )
     }
     return () => clearTimeout(t)
-  }, [state, bot, settling, menuOpen])
+  }, [state, bot, onTable, settling, menuOpen])
 
   // ---------------------------------------------------------------- actions
   const roll = () => {
@@ -82,22 +120,36 @@ export default function FarkleGame() {
   }
 
   const closeMenu = () => setMenuOpen(false)
+  // New game: back to this mode's setup. The current game stays saved until the next one starts.
+  const newGame = () => go(modeOf(state), 'replace')
 
   return (
     <>
-      {state.phase === 'setup' && (
+      {view === 'home' && (
+        <Home
+          saved={state.phase === 'playing' ? state : null}
+          onContinue={() => { sfx.unlock(); go('table') }}
+          onMode={m => go(m)}
+          onRules={() => setRulesOpen(true)}
+        />
+      )}
+
+      {(view === 'solo' || view === 'pass') && (
         <Setup
+          key={view}
+          mode={view}
+          onBack={home}
           onRules={() => setRulesOpen(true)}
           onStart={table => {
             sfx.unlock()
-            writeStored(KEYS.table, JSON.stringify(table))
             dispatch({ type: 'START', seats: table.seats, settings: table.settings })
+            go('table', 'replace')
             track('game_start', { players: table.seats.length, bots: table.seats.filter(s => s.bot).length, target: table.settings.target })
           }}
         />
       )}
 
-      {state.phase === 'playing' && (
+      {onTable && state.phase === 'playing' && (
         <>
           <Board
             state={state}
@@ -109,40 +161,27 @@ export default function FarkleGame() {
             onRules={() => setRulesOpen(true)}
             onMenu={() => setMenuOpen(true)}
             onRoll={roll}
+            back={{ label: 'Home', onClick: home }}
           />
           {state.handoff && <Handoff state={state} onReady={() => { sfx.unlock(); dispatch({ type: 'ACK_HANDOFF' }) }} />}
         </>
       )}
 
-      {state.phase === 'over' && (
-        <GameOver state={state} onRematch={() => dispatch({ type: 'REMATCH' })} onNewTable={() => dispatch({ type: 'RESET' })} />
+      {onTable && state.phase === 'over' && (
+        <GameOver state={state} onRematch={() => dispatch({ type: 'REMATCH' })} onNewTable={newGame} newLabel="New game" onHome={home} />
       )}
 
       <RulesSheet open={rulesOpen} onClose={() => setRulesOpen(false)} settings={state.settings} />
 
       <Sheet open={menuOpen} onClose={closeMenu} title="Table">
         <div className="space-y-2">
+          <MenuItem onClick={() => { closeMenu(); home() }} title="Home" sub="This game is saved. Pick it up any time." />
           <MenuItem onClick={() => { closeMenu(); dispatch({ type: 'REMATCH' }) }} title="Restart" sub="Same players, scores back to zero" />
-          <MenuItem onClick={() => { closeMenu(); dispatch({ type: 'RESET' }) }} title="New table" sub="Change players and house rules" />
+          <MenuItem onClick={() => { closeMenu(); newGame() }} title="New game" sub="Change players and house rules" />
           <MenuItem onClick={() => { closeMenu(); setRulesOpen(true) }} title="How to play" sub="Scoring and rules" />
         </div>
-        <p className="mt-4 text-center text-[12px] text-muted">
-          A <a href="https://prosperdonkey.com" className="underline decoration-sand/30 underline-offset-2 hover:text-cream">Prosper Donkey</a> joint ·{' '}
-          <a href="https://prosperdonkey.com/privacy/#games" className="underline decoration-sand/30 underline-offset-2 hover:text-cream">Privacy</a>
-        </p>
+        <div className="mt-4"><Credit /></div>
       </Sheet>
     </>
-  )
-}
-
-function MenuItem({ title, sub, onClick }: { title: string; sub: string; onClick: () => void }) {
-  return (
-    <button onClick={onClick} className="flex w-full items-center justify-between rounded-2xl bg-walnut-2 px-4 py-3.5 text-left transition-colors hover:bg-walnut-3">
-      <span>
-        <span className="block font-semibold">{title}</span>
-        <span className="block text-[13px] text-muted">{sub}</span>
-      </span>
-      <span className="text-sand">→</span>
-    </button>
   )
 }

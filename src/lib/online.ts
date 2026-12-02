@@ -1,6 +1,7 @@
 'use client'
 
-// Online play: sign-in, player names and the game API. Only the /online page loads this.
+// Online play: sign-in, player names and the game API. The /online page loads this; the home screen
+// loads it lazily, and only when someone is signed in, for the your-turn badge.
 
 import { Amplify } from 'aws-amplify'
 import { autoSignIn, confirmSignIn, confirmSignUp, getCurrentUser, resendSignUpCode, signIn, signInWithRedirect, signOut, signUp } from 'aws-amplify/auth'
@@ -91,3 +92,22 @@ export const sendMove = async (game: Game, action: MoveAction, keep: number[] = 
   unwrap(await client.mutations.move({ gameId: game.id, action, keep, version: game.version })) as Game
 
 export const fetchGame = async (id: string) => (await client.models.Game.get({ id })).data
+
+export const hideGame = async (gameId: string) => unwrap(await client.mutations.hideGame({ gameId }))
+
+export const hiddenFor = (g: Game, me: string) => (g.hiddenBy ?? []).some(u => !!u && sameUser(u, me))
+export const myTurn = (g: Game, me: string) => g.status === 'playing' && !!g.turn && sameUser(g.turn, me)
+
+// For the home screen's badge: how many games are waiting on me.
+export async function gamesWaiting(): Promise<number> {
+  const me = await currentUserId()
+  if (!me) return 0
+  const { data } = await client.models.Game.list({ filter: { status: { eq: 'playing' } } })
+  return data.filter(g => myTurn(g, me)).length
+}
+
+// The installed app's icon badge, where the platform has one.
+export function setBadge(n: number) {
+  const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
+  void (n ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => {})
+}

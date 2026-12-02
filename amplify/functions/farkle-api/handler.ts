@@ -16,12 +16,18 @@ type Game = Schema['Game']['type']
 const TARGETS = [2_500, 5_000, 10_000]
 const HANDLE = /^[A-Za-z0-9_]{3,16}$/
 
-const GAME_FIELDS = 'id playerIds handles state status turn version createdAt updatedAt'
+const GAME_FIELDS = 'id playerIds handles state status turn version hiddenBy createdAt updatedAt'
 
 // Through AppSync (not straight to DynamoDB) so subscribed players hear about it, and only if nobody moved first.
 const UPDATE_GAME = /* GraphQL */ `
   mutation UpdateGame($input: UpdateGameInput!, $condition: ModelGameConditionInput) {
     updateGame(input: $input, condition: $condition) { ${GAME_FIELDS} }
+  }
+`
+
+const DELETE_GAME = /* GraphQL */ `
+  mutation DeleteGame($input: DeleteGameInput!, $condition: ModelGameConditionInput) {
+    deleteGame(input: $input, condition: $condition) { ${GAME_FIELDS} }
   }
 `
 
@@ -40,6 +46,8 @@ export const handler = async (event: Event) => {
       return newGame(me, String(args.opponent ?? '').trim(), Number(args.target), Number(args.openingMin))
     case 'move':
       return move(me, String(args.gameId), String(args.action), (args.keep as number[] | null) ?? [], Number(args.version))
+    case 'hideGame':
+      return hideGame(me, String(args.gameId))
     default:
       throw new Error(`Unknown operation ${field}`)
   }
@@ -144,6 +152,7 @@ async function move(me: string, gameId: string, action: string, keep: number[], 
           status: s.phase === 'over' ? 'over' : 'playing',
           turn: s.phase === 'playing' ? userOf(game.playerIds[s.current]) : null,
           version: version + 1,
+          ...(action === 'rematch' && { hiddenBy: [] }), // back on everyone's list
         },
         condition: { version: { eq: version } },
       },
@@ -155,6 +164,27 @@ async function move(me: string, gameId: string, action: string, keep: number[], 
     if (errors?.some(x => /conditional/i.test(`${x.errorType} ${x.message}`))) throw new Error('STALE')
     throw e
   }
+}
+
+async function hideGame(me: string, gameId: string) {
+  const { data: game } = await client.models.Game.get({ id: gameId })
+  if (!game) return true
+  if (!game.playerIds.some(id => userOf(id) === userOf(me))) throw new Error('Not your game')
+  if (game.status !== 'over') throw new Error('Finish or resign the game first')
+  const hiddenBy = [...new Set([...(game.hiddenBy ?? []).filter((u): u is string => !!u), userOf(me)])]
+  // Only while it's still over: a rematch since then puts it back in play.
+  const everyone = game.playerIds.every(id => hiddenBy.includes(userOf(id)))
+  try {
+    await client.graphql({
+      query: everyone ? DELETE_GAME : UPDATE_GAME,
+      variables: { input: everyone ? { id: gameId } : { id: gameId, hiddenBy }, condition: { status: { eq: 'over' } } },
+    })
+  } catch (e) {
+    const errors = (e as { errors?: { errorType?: string; message: string }[] }).errors
+    if (errors?.some(x => /conditional/i.test(`${x.errorType} ${x.message}`))) throw new Error('They just asked for a rematch')
+    throw e
+  }
+  return true
 }
 
 // No pass-the-phone screens online: everyone has their own.

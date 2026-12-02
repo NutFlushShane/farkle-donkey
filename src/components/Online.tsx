@@ -1,18 +1,15 @@
 'use client'
 
-import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Hub } from 'aws-amplify/utils'
 import { DEFAULT_SETTINGS } from '@/lib/game'
 import {
-  claimHandle, client, confirmEmailCode, currentUserId, myPlayerName, newGame, parseState, sameUser, sendEmailCode,
-  signInWithGoogle, signOutEverywhere, type Game, type PlayerName,
+  claimHandle, client, confirmEmailCode, currentUserId, hiddenFor, hideGame, myPlayerName, myTurn, newGame, parseState,
+  sameUser, sendEmailCode, setBadge, signInWithGoogle, signOutEverywhere, type Game, type PlayerName,
 } from '@/lib/online'
-import { Ears } from './Dice'
+import { buzz, sfx } from '@/lib/sfx'
 import OnlineGame from './OnlineGame'
-import { Avatar } from './ui'
-
-const TARGETS = [2_500, 5_000, 10_000]
+import { Avatar, Credit, HouseRules, Page, Sheet, card, field as input, pill, primary } from './ui'
 
 // The ?g= in the URL is the open game; everything else is the lobby.
 function useGameParam() {
@@ -59,34 +56,17 @@ export default function Online() {
 
 // ---------------------------------------------------------------------------
 
-function Shell({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
-  return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <header className="flex items-center justify-between">
-        <Link href="/" className="inline-flex items-center gap-1.5 text-sand hover:text-cream">
-          <Ears className="h-4 w-4" />
-          <span className="font-display text-[15px] font-semibold">Farkle</span>
-        </Link>
-        {right}
-      </header>
-      {children}
-    </div>
-  )
-}
+const HOME = { label: 'Home', href: '/' }
 
 function Hero({ eyebrow, title, sub }: { eyebrow: string; title: string; sub: string }) {
   return (
-    <section className="fade-up mt-8 mb-6">
+    <section className="fade-up mt-6 mb-6">
       <p className="eyebrow mb-2 text-brass">{eyebrow}</p>
       <h1 className="font-display text-[44px] leading-none font-semibold tracking-tight">{title}</h1>
       <p className="mt-2 font-display text-lg text-sand italic">{sub}</p>
     </section>
   )
 }
-
-const card = 'fade-up rounded-3xl bg-walnut/90 p-4 ring-1 ring-sand/10'
-const input = 'w-full rounded-2xl bg-walnut-2 px-4 py-3 text-[16px] font-medium text-cream placeholder:text-muted/70 focus:ring-2 focus:ring-brass focus:outline-none'
-const primary = 'h-14 w-full rounded-2xl bg-gradient-to-b from-brass-bright to-brass text-lg font-bold text-walnut shadow-[0_8px_24px_rgba(217,178,111,0.3),inset_0_1px_0_rgba(255,255,255,0.6)] transition-transform active:scale-[0.98] disabled:opacity-40'
 
 function Problem({ text }: { text: string | null }) {
   return text ? <p className="mt-2 text-[13px] text-rust" role="alert">{text}</p> : null
@@ -110,8 +90,17 @@ function SignIn() {
   }
 
   return (
-    <Shell>
+    <Page back={HOME}>
       <Hero eyebrow="Play online" title="Play a friend" sub="Each on your own phone. Take your turn whenever." />
+
+      <ol className="fade-up mb-4 grid grid-cols-3 gap-2 text-center text-[12px] leading-snug text-sand">
+        {['Sign in', 'Pick a player name', 'Start a game with theirs'].map((t, i) => (
+          <li key={t} className="rounded-2xl bg-walnut-2/70 px-2 py-2.5">
+            <span className="num mb-1 block font-display text-[18px] font-semibold text-brass-bright">{i + 1}</span>
+            {t}
+          </li>
+        ))}
+      </ol>
 
       <section className={card}>
         <button onClick={() => run(signInWithGoogle)} disabled={busy} className="flex h-13 w-full items-center justify-center gap-3 rounded-2xl bg-cream font-semibold text-walnut transition-transform active:scale-[0.98] disabled:opacity-50">
@@ -137,10 +126,10 @@ function SignIn() {
       </section>
 
       <p className="mt-6 text-center text-[12px] text-muted">
-        We keep your player name and games so you can play across devices.{' '}
+        No password. We keep your player name and games so you can play across devices.{' '}
         <a href="https://prosperdonkey.com/privacy/#games" className="underline decoration-sand/30 underline-offset-2 hover:text-cream">Privacy</a>
       </p>
-    </Shell>
+    </Page>
   )
 }
 
@@ -157,7 +146,7 @@ function PickName({ onDone }: { onDone: (p: PlayerName) => void }) {
   }
 
   return (
-    <Shell right={<button onClick={() => signOutEverywhere()} className="eyebrow rounded-full bg-walnut-2 px-3 py-1.5 text-sand hover:text-cream">Sign out</button>}>
+    <Page back={HOME} right={<button onClick={() => signOutEverywhere()} className={pill}>Sign out</button>}>
       <Hero eyebrow="One more thing" title="Pick a player name" sub="Friends find you by it, so keep it short." />
       <form className={card} onSubmit={e => { e.preventDefault(); if (ok) save() }}>
         <input value={handle} onChange={e => setHandle(e.target.value)} maxLength={16} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="e.g. Joanie" aria-label="Player name" className={input} />
@@ -165,7 +154,7 @@ function PickName({ onDone }: { onDone: (p: PlayerName) => void }) {
         <button disabled={busy || !ok} className={`${primary} mt-3`}>That’s me →</button>
         <Problem text={error} />
       </form>
-    </Shell>
+    </Page>
   )
 }
 
@@ -174,6 +163,9 @@ function PickName({ onDone }: { onDone: (p: PlayerName) => void }) {
 function Lobby({ me, name, onOpen, onSignOut }: { me: string; name: PlayerName; onOpen: (id: string) => void; onSignOut: () => void }) {
   const [games, setGames] = useState<Game[] | null>(null)
   const [wake, setWake] = useState(0)
+  const [creating, setCreating] = useState<string | null>(null) // opponent to prefill, '' for none
+  const [account, setAccount] = useState(false)
+  const [gone, setGone] = useState<string[]>([]) // removed here, before the server says so
 
   // Phones drop the socket when they sleep: start over with a fresh list when the tab comes back.
   useEffect(() => {
@@ -190,86 +182,231 @@ function Lobby({ me, name, onOpen, onSignOut }: { me: string; name: PlayerName; 
     return () => sub.unsubscribe()
   }, [wake])
 
-  const myTurn = (g: Game) => g.status === 'playing' && !!g.turn && sameUser(g.turn, me)
-  const rank = (g: Game) => (myTurn(g) ? 0 : g.status === 'playing' ? 1 : 2)
-  const sorted = games ? [...games].sort((a, b) => rank(a) - rank(b) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')) : null
+  const shown = useMemo(
+    () => (games ?? []).filter(g => !hiddenFor(g, me) && !gone.includes(g.id)).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')),
+    [games, me, gone],
+  )
+  const yours = shown.filter(g => myTurn(g, me))
+  const theirs = shown.filter(g => g.status === 'playing' && !myTurn(g, me))
+  const done = shown.filter(g => g.status !== 'playing')
+
+  // People I've played, most recent first: one tap to start another.
+  const opponents = useMemo(() => {
+    const seen = new Set<string>()
+    for (const g of shown) {
+      const i = g.playerIds.findIndex(id => !sameUser(id, me))
+      if (i >= 0 && g.handles[i]) seen.add(g.handles[i] as string)
+    }
+    return [...seen].slice(0, 6)
+  }, [shown, me])
+
+  useTurnAlerts(games === null ? null : yours.map(g => g.id))
+
+  const remove = async (g: Game) => {
+    setGone(ids => [...ids, g.id])
+    try { await hideGame(g.id) } catch { setGone(ids => ids.filter(id => id !== g.id)) }
+  }
 
   return (
-    <Shell right={<button onClick={onSignOut} className="eyebrow rounded-full bg-walnut-2 px-3 py-1.5 text-sand hover:text-cream">Sign out</button>}>
-      <Hero eyebrow={`You’re ${name.handle}`} title="Your games" sub="Friends can start a game with you by your player name." />
+    <Page
+      back={HOME}
+      right={
+        <button onClick={() => setAccount(true)} className="flex items-center gap-2 rounded-full bg-walnut-2 py-1 pr-3 pl-1 text-[14px] font-semibold text-sand hover:text-cream" aria-label={`Signed in as ${name.handle}`}>
+          <Avatar player={{ name: name.handle, bot: null }} size={26} />
+          {name.handle}
+        </button>
+      }
+    >
+      <Hero eyebrow="Play online" title="Your games" sub={yours.length ? `${yours.length === 1 ? 'One game is' : `${yours.length} games are`} waiting on you.` : 'Take your turn whenever. They’ll see it live.'} />
 
-      <NewGame onStarted={g => onOpen(g.id)} />
+      <button onClick={() => setCreating('')} className={`${primary} fade-up flex items-center justify-center gap-2`}>
+        <span className="text-2xl leading-none">+</span> New game
+      </button>
 
-      <section className="mt-3 space-y-2">
-        {sorted === null && <p className="py-6 text-center text-sand">Shuffling…</p>}
-        {sorted?.length === 0 && <p className="py-6 text-center text-[14px] text-muted">No games yet. Start one above.</p>}
-        {sorted?.map(g => <GameRow key={g.id} game={g} me={me} onOpen={() => onOpen(g.id)} />)}
-      </section>
-    </Shell>
+      {games === null ? (
+        <p className="py-10 text-center text-sand">Shuffling…</p>
+      ) : shown.length === 0 ? (
+        <Empty name={name.handle} />
+      ) : (
+        <>
+          <Section title="Your turn" games={yours} me={me} onOpen={onOpen} />
+          <Section title="Their turn" games={theirs} me={me} onOpen={onOpen} />
+          <Section title="Finished" games={done} me={me} onOpen={onOpen} onRemove={remove} onRematch={opp => setCreating(opp)} />
+          <Invite name={name.handle} className="mt-8" />
+        </>
+      )}
+
+      <div className="flex-1" />
+      <div className="mt-8"><Credit /></div>
+
+      <Sheet open={creating !== null} onClose={() => setCreating(null)} title="New game">
+        {creating !== null && <NewGame key={creating} prefill={creating} opponents={opponents} onStarted={g => { setCreating(null); onOpen(g.id) }} />}
+      </Sheet>
+
+      <Sheet open={account} onClose={() => setAccount(false)} title={name.handle}>
+        <p className="mb-4 text-[14px] text-sand">Friends start games with you by this name.</p>
+        <Invite name={name.handle} />
+        <button onClick={() => { setAccount(false); onSignOut() }} className="mt-3 h-12 w-full rounded-2xl bg-walnut-2 font-semibold text-sand hover:text-cream">Sign out</button>
+      </Sheet>
+    </Page>
   )
 }
 
-function GameRow({ game, me, onOpen }: { game: Game; me: string; onOpen: () => void }) {
+// Games newly waiting on me while the list is open: chime and buzz. The count goes in the tab title and app badge.
+function useTurnAlerts(ids: string[] | null) {
+  const known = useRef<Set<string> | null>(null)
+  const key = ids?.join() ?? null
+  useEffect(() => {
+    if (ids === null) return
+    if (known.current && ids.some(id => !known.current!.has(id))) {
+      sfx.turn()
+      buzz([40, 60, 40])
+    }
+    known.current = new Set(ids)
+    document.title = ids.length ? `(${ids.length}) Your turn · Farkle` : 'Farkle — Prosper Donkey'
+    setBadge(ids.length)
+    // ids is a fresh array each render; key is what changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  useEffect(() => () => { document.title = 'Farkle — Prosper Donkey' }, [])
+}
+
+function Section({ title, games, me, onOpen, onRemove, onRematch }: {
+  title: string
+  games: Game[]
+  me: string
+  onOpen: (id: string) => void
+  onRemove?: (g: Game) => void
+  onRematch?: (opponent: string) => void
+}) {
+  if (!games.length) return null
+  return (
+    <section className="fade-up mt-6">
+      <h2 className="eyebrow mb-2 flex items-center gap-2 text-muted">
+        {title}
+        <span className="num rounded-full bg-walnut-2 px-1.5 py-px text-sand">{games.length}</span>
+      </h2>
+      <div className="space-y-2">
+        {games.map(g => <GameRow key={g.id} game={g} me={me} onOpen={() => onOpen(g.id)} onRemove={onRemove && (() => onRemove(g))} onRematch={onRematch} />)}
+      </div>
+    </section>
+  )
+}
+
+function GameRow({ game, me, onOpen, onRemove, onRematch }: { game: Game; me: string; onOpen: () => void; onRemove?: () => void; onRematch?: (opponent: string) => void }) {
   const s = parseState(game)
   const seat = game.playerIds.findIndex(id => sameUser(id, me))
   const them = s.players.find((_, i) => i !== seat)
   const mine = s.players[seat]
   if (!them || !mine) return null
+  const over = game.status !== 'playing'
+  const hot = !over && seat === s.current
   const status =
-    game.status === 'over' ? (s.winner === seat ? 'You won' : `${s.players[s.winner ?? 0].name} won`)
-    : seat === s.current ? 'Your turn'
+    over ? (s.winner === seat ? 'You won' : `${s.players[s.winner ?? 0].name} won`)
+    : hot ? 'Your turn'
     : `${s.players[s.current].name}’s turn`
-  const hot = game.status === 'playing' && seat === s.current
   return (
-    <button onClick={onOpen} className={`fade-up flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors ${hot ? 'glow-active bg-walnut-3' : 'bg-walnut-2/80 hover:bg-walnut-3'}`}>
-      <Avatar player={them} size={36} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-semibold">{them.name}</span>
-        <span className={`block text-[13px] ${hot ? 'text-brass-bright' : 'text-muted'}`}>{status}</span>
-      </span>
-      <span className="num text-right font-display text-[17px] font-semibold">
-        {mine.score.toLocaleString()} <span className="text-muted">–</span> {them.score.toLocaleString()}
-      </span>
+    <div className={`flex items-center rounded-2xl transition-colors ${hot ? 'glow-active bg-walnut-3' : 'bg-walnut-2/80 hover:bg-walnut-3'}`}>
+      <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 px-3 py-3 text-left">
+        <Avatar player={them} size={38} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold">{them.name}</span>
+          <span className={`block text-[13px] ${hot ? 'font-semibold text-brass-bright' : over && s.winner === seat ? 'text-sand' : 'text-muted'}`}>
+            {status}
+            <span className="font-normal text-muted"> · {ago(game.updatedAt)}</span>
+          </span>
+        </span>
+        <span className="num text-right font-display text-[17px] font-semibold whitespace-nowrap">
+          {mine.score.toLocaleString()} <span className="text-muted">–</span> {them.score.toLocaleString()}
+        </span>
+      </button>
+      {over && (
+        <span className="flex flex-none items-center pr-2">
+          {onRematch && <button onClick={() => onRematch(them.name)} className="rounded-full px-2 py-2 text-[12px] font-semibold text-brass hover:text-brass-bright" aria-label={`New game with ${them.name}`}>Again</button>}
+          {onRemove && <button onClick={onRemove} className="grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-walnut-3 hover:text-cream" aria-label={`Remove the game with ${them.name}`} title="Remove">✕</button>}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function ago(iso?: string | null) {
+  if (!iso) return ''
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000))
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m}m ago`
+  const h = Math.round(m / 60)
+  if (h < 24) return `${h}h ago`
+  const d = Math.round(h / 24)
+  return d < 7 ? `${d}d ago` : new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+function Empty({ name }: { name: string }) {
+  return (
+    <section className={`${card} mt-6 text-center`}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/donk-phone.webp" alt="" className="mx-auto h-28 w-auto" />
+      <p className="mt-3 font-display text-xl font-semibold">No games yet</p>
+      <p className="mt-1 mb-4 text-[14px] text-sand">Start one with a friend’s player name, or send them yours: <b className="text-cream">{name}</b></p>
+      <Invite name={name} />
+    </section>
+  )
+}
+
+function Invite({ name, className = '' }: { name: string; className?: string }) {
+  const [copied, setCopied] = useState(false)
+  const url = `${location.origin}/online/`
+  const text = `Play Farkle with me! My player name is ${name}.`
+  const share = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Farkle', text, url })
+      else {
+        await navigator.clipboard.writeText(`${text} ${url}`)
+        setCopied(true)
+        setTimeout(() => setCopied(false), 2000)
+      }
+    } catch {
+      // closed the share sheet
+    }
+  }
+  return (
+    <button onClick={share} className={`flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-[15px] font-semibold text-sand ring-1 ring-sand/20 hover:text-cream hover:ring-sand/40 ${className}`}>
+      <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M12 3v12" /><path d="m7 8 5-5 5 5" /><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+      </svg>
+      {copied ? 'Invite copied' : 'Invite a friend'}
     </button>
   )
 }
 
-function NewGame({ onStarted }: { onStarted: (g: Game) => void }) {
-  const [opponent, setOpponent] = useState('')
-  const [target, setTarget] = useState(DEFAULT_SETTINGS.target)
-  const [opening, setOpening] = useState(false)
+function NewGame({ prefill, opponents, onStarted }: { prefill: string; opponents: string[]; onStarted: (g: Game) => void }) {
+  const [opponent, setOpponent] = useState(prefill)
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const start = async () => {
     setBusy(true)
     setError(null)
-    try { onStarted(await newGame(opponent.trim(), target, opening ? 500 : 0)) } catch (e) { setError(message(e)) } finally { setBusy(false) }
+    try { onStarted(await newGame(opponent.trim(), settings.target, settings.openingMin)) } catch (e) { setError(message(e)) } finally { setBusy(false) }
   }
 
   return (
-    <form className={card} onSubmit={e => { e.preventDefault(); if (opponent.trim()) start() }}>
-      <p className="eyebrow mb-3 text-muted">New game</p>
-      <input value={opponent} onChange={e => setOpponent(e.target.value)} maxLength={16} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Their player name" aria-label="Their player name" className={input} />
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="eyebrow whitespace-nowrap text-muted">Play to</p>
-        <div className="flex rounded-full bg-walnut-2 p-1">
-          {TARGETS.map(t => (
-            <button type="button" key={t} onClick={() => setTarget(t)} className={`num rounded-full px-2.5 py-1.5 text-[13px] font-semibold transition-colors min-[380px]:px-3 ${target === t ? 'bg-cream text-walnut' : 'text-sand'}`}>
-              {t.toLocaleString()}
+    <form onSubmit={e => { e.preventDefault(); if (opponent.trim()) start() }}>
+      <label className="eyebrow mb-2 block text-muted" htmlFor="opponent">Who are you playing?</label>
+      <input id="opponent" value={opponent} onChange={e => setOpponent(e.target.value)} maxLength={16} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Their player name" aria-label="Their player name" className={input} />
+      {opponents.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {opponents.map(o => (
+            <button type="button" key={o} onClick={() => setOpponent(o)} className={`flex items-center gap-1.5 rounded-full py-1 pr-3 pl-1 text-[14px] font-medium transition-colors ${opponent.toLowerCase() === o.toLowerCase() ? 'bg-cream text-walnut' : 'bg-walnut-2 text-sand hover:text-cream'}`}>
+              <Avatar player={{ name: o, bot: null }} size={22} />
+              {o}
             </button>
           ))}
         </div>
-      </div>
-      <label className="mt-3 flex cursor-pointer items-center justify-between gap-3">
-        <span>
-          <span className="block text-[15px] font-medium">Opening 500</span>
-          <span className="block text-[12px] text-muted">Need 500 in one turn to get on the board</span>
-        </span>
-        <input type="checkbox" checked={opening} onChange={e => setOpening(e.target.checked)} className="peer sr-only" />
-        <span className="relative h-7 w-12 flex-none rounded-full bg-walnut-3 transition-colors peer-checked:bg-felt peer-focus-visible:ring-2 peer-focus-visible:ring-brass after:absolute after:top-1 after:left-1 after:h-5 after:w-5 after:rounded-full after:bg-sand after:transition-transform peer-checked:after:translate-x-5 peer-checked:after:bg-cream" />
-      </label>
-      <button disabled={busy || !opponent.trim()} className={`${primary} mt-4`}>Deal them in →</button>
+      )}
+      <HouseRules settings={settings} onChange={setSettings} className="mt-5 rounded-2xl bg-walnut-2/60 p-3.5" />
+      <button disabled={busy || !opponent.trim()} className={`${primary} mt-5`}>Deal them in →</button>
       <Problem text={error} />
     </form>
   )

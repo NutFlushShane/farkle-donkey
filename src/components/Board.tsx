@@ -11,7 +11,7 @@ import { quip } from '@/lib/quips'
 import { buzz, sfx } from '@/lib/sfx'
 import { Die3D, FlatDie } from './Dice'
 import { CoinBurst, CountUp } from './fx'
-import { Avatar, Donkey, Wordmark, type Mood } from './ui'
+import { Avatar, Chevron, Donkey, Wordmark, type Mood } from './ui'
 
 interface BoardProps {
   state: GameState
@@ -24,9 +24,11 @@ interface BoardProps {
   onMenu: () => void
   onRoll: () => void
   remote?: boolean // online: the player to move is on another phone
+  you?: number // online: my seat
+  back: { label: string; onClick: () => void }
 }
 
-export default function Board({ state, dispatch, settling, rollMs, muted, onToggleMute, onRules, onMenu, onRoll, remote = false }: BoardProps) {
+export default function Board({ state, dispatch, settling, rollMs, muted, onToggleMute, onRules, onMenu, onRoll, remote = false, you, back }: BoardProps) {
   const { players, current, turnPhase, event, settings } = state
   const player = players[current]
   const isBot = !!player.bot
@@ -125,7 +127,10 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
   return (
     <div className="mx-auto flex h-dvh w-full max-w-md flex-col px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       {/* header */}
-      <header className="flex h-11 flex-none items-center gap-1.5">
+      <header className="flex h-11 flex-none items-center gap-1">
+        <button onClick={back.onClick} aria-label={back.label} title={back.label} className="-ml-1.5 grid h-9 w-9 place-items-center rounded-full text-sand transition-colors hover:bg-walnut-2 hover:text-cream">
+          <Chevron />
+        </button>
         <Wordmark className="text-xl" />
         <span className="eyebrow ml-1.5 rounded-full bg-walnut-2 px-2 py-1 whitespace-nowrap text-muted">to {settings.target.toLocaleString()}</span>
         <span className="flex-1" />
@@ -136,7 +141,7 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
         </IconButton>
       </header>
 
-      <Scoreboard state={state} />
+      <Scoreboard state={state} you={you} />
 
       {/* the donkey, peeking over the table */}
       <div className="relative z-10 flex flex-none items-end gap-2 pt-2">
@@ -155,7 +160,7 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
       <main key={farkled ? `f${state.rollSeq}` : 'table'} className={`felt relative flex min-h-0 flex-1 flex-col rounded-[28px] px-4 pt-4 pb-3 ${farkled ? 'felt-shake' : ''}`}>
         <div className="flex items-start justify-between gap-3" data-pot>
           <div className="min-w-0">
-            <p className="eyebrow truncate text-sand/80">{player.name}’s turn</p>
+            <p className="eyebrow truncate text-sand/80">{you === current ? 'Your turn' : `${player.name}’s turn`}</p>
             <p className={`num font-display text-[44px] leading-none font-semibold transition-colors ${farkled ? 'text-rust line-through decoration-2' : total ? 'text-brass-bright' : 'text-cream/40'}`}>
               <CountUp value={farkled ? state.turnScore : total} />
             </p>
@@ -235,7 +240,7 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
         {away ? (
           <div className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-walnut-2/80 text-sand ring-1 ring-sand/10">
             <Avatar player={player} size={24} />
-            <span className="text-[15px]">{player.name} is playing</span>
+            <span className="text-[15px]">{remote && turnPhase === 'ready' && !settling ? `Waiting on ${player.name}` : `${player.name} is playing`}</span>
             <span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-brass" style={{ animationDelay: `${i * 120}ms` }} />)}</span>
           </div>
         ) : turnPhase === 'farkled' ? (
@@ -263,7 +268,7 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
 
 // ---------------------------------------------------------------------------
 
-function Scoreboard({ state }: { state: GameState }) {
+function Scoreboard({ state, you }: { state: GameState; you?: number }) {
   const { players, current, settings, finalRound } = state
   const leader = Math.max(...players.map(p => p.score))
   const many = players.length > 3
@@ -284,6 +289,7 @@ function Scoreboard({ state }: { state: GameState }) {
               <div className="flex items-center gap-1">
                 <span className={`truncate text-[13px] leading-tight ${active ? 'font-semibold text-cream' : 'text-sand'}`}>{p.name}</span>
                 {p.score === leader && leader > 0 && <span className="text-[11px]" title="Leader">👑</span>}
+                {you === i && <span className="eyebrow rounded bg-cream/10 px-1 py-px text-[9px] text-brass-bright">You</span>}
                 {finalRound === i && <span className="eyebrow text-rust">!</span>}
               </div>
               <CountUp value={p.score} className="num block font-display text-[19px] leading-tight font-semibold" />

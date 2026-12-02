@@ -35,6 +35,17 @@ export function useStored(key: string): string | null {
 
 export const KEYS = {
   game: 'farkle-donkey:game:v2',
-  table: 'farkle-donkey:table:v2',
+  table: 'farkle-donkey:table:v2', // before solo and pass & play had their own: read once to fill them in
+  solo: 'farkle-donkey:solo:v1',
+  pass: 'farkle-donkey:pass:v1',
   muted: 'farkle-donkey:muted',
+}
+
+// Amplify keeps an online session in localStorage. A cheap check before loading any of the online code.
+export function maybeSignedIn(): boolean {
+  try {
+    return Object.keys(localStorage).some(k => k.startsWith('CognitoIdentityServiceProvider.') && k.endsWith('.LastAuthUser'))
+  } catch {
+    return false
+  }
 }

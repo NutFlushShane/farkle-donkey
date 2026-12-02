@@ -3,7 +3,7 @@
 import type { GameState } from '@/lib/game'
 import { Btn } from './Board'
 import { Confetti, CountUp } from './fx'
-import { Avatar } from './ui'
+import { Avatar, BackButton } from './ui'
 
 // Full-screen "pass the phone" card between human turns.
 export function Handoff({ state, onReady }: { state: GameState; onReady: () => void }) {
@@ -39,19 +39,28 @@ export function Handoff({ state, onReady }: { state: GameState; onReady: () => v
   )
 }
 
-export function GameOver({ state, onRematch, onNewTable }: { state: GameState; onRematch: () => void; onNewTable: () => void }) {
+export function GameOver({ state, onRematch, onNewTable, newLabel, onHome, you }: {
+  state: GameState
+  onRematch: () => void
+  onNewTable: () => void
+  newLabel: string
+  onHome: () => void
+  you?: number // online: my seat
+}) {
   const winner = state.players[state.winner ?? 0]
   const standings = state.players.map((p, i) => ({ ...p, i })).sort((a, b) => b.score - a.score)
-  const humanWon = !winner.bot
+  const humanWon = you === undefined ? !winner.bot : state.winner === you
+  const title = you === undefined ? `${winner.name} takes the pot` : humanWon ? 'You take the pot' : `${winner.name} takes the pot`
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
       {humanWon && <Confetti />}
+      <header className="relative z-10 flex h-9 items-center"><BackButton label={you === undefined ? 'Home' : 'Your games'} onClick={onHome} /></header>
       <section className="relative flex flex-col items-center text-center">
         <div className="absolute top-10 h-48 w-48 rounded-full bg-brass/25 blur-3xl" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/donk-aces.webp" alt="The Prosper Donkey holding pocket aces" className="donk relative h-52 w-auto" data-mood={humanWon ? 'happy' : 'wow'} />
-        <p className="eyebrow mt-2 text-brass">{humanWon ? 'Winner winner, hay for dinner' : 'The house always wins'}</p>
-        <h1 className="fade-up mt-1 font-display text-[44px] leading-none font-semibold tracking-tight">{winner.name} takes the pot</h1>
+        <p className="eyebrow mt-2 text-brass">{humanWon ? 'Winner winner, hay for dinner' : winner.bot ? 'The house always wins' : 'So close'}</p>
+        <h1 className="fade-up mt-1 font-display text-[44px] leading-none font-semibold tracking-tight">{title}</h1>
         <p className="mt-2 font-display text-2xl text-brass-bright"><CountUp value={winner.score} className="num" /> points</p>
       </section>
 
@@ -75,7 +84,7 @@ export function GameOver({ state, onRematch, onNewTable }: { state: GameState; o
 
       <div className="flex-1" />
       <div className="mt-6 flex gap-2.5">
-        <Btn tone="leather" onClick={onNewTable}>New table</Btn>
+        <Btn tone="leather" onClick={onNewTable}>{newLabel}</Btn>
         <Btn tone="brass" onClick={onRematch} pulse>Rematch</Btn>
       </div>
     </div>

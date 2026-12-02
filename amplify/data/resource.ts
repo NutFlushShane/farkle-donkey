@@ -23,6 +23,7 @@ const schema = a
         status: a.string().required(), // 'playing' | 'over'
         turn: a.string(), // userId of the player to move, null when over
         version: a.integer().required(),
+        hiddenBy: a.string().array(), // usernames of players who removed it from their list (finished games only)
       })
       .authorization(allow => [allow.ownersDefinedIn('playerIds').to(['read'])]),
 
@@ -45,6 +46,14 @@ const schema = a
       .mutation()
       .arguments({ gameId: a.id().required(), action: a.string().required(), keep: a.integer().array(), version: a.integer().required() })
       .returns(a.ref('Game'))
+      .authorization(allow => [allow.authenticated()])
+      .handler(a.handler.function(farkleApi)),
+
+    // Takes a finished game off my list. Once every player has removed it, it is deleted.
+    hideGame: a
+      .mutation()
+      .arguments({ gameId: a.id().required() })
+      .returns(a.boolean())
       .authorization(allow => [allow.authenticated()])
       .handler(a.handler.function(farkleApi)),
   })
