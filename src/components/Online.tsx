@@ -173,6 +173,14 @@ function PickName({ onDone }: { onDone: (p: PlayerName) => void }) {
 
 function Lobby({ me, name, onOpen, onSignOut }: { me: string; name: PlayerName; onOpen: (id: string) => void; onSignOut: () => void }) {
   const [games, setGames] = useState<Game[] | null>(null)
+  const [wake, setWake] = useState(0)
+
+  // Phones drop the socket when they sleep: start over with a fresh list when the tab comes back.
+  useEffect(() => {
+    const onWake = () => document.visibilityState === 'visible' && setWake(n => n + 1)
+    document.addEventListener('visibilitychange', onWake)
+    return () => document.removeEventListener('visibilitychange', onWake)
+  }, [])
 
   useEffect(() => {
     const sub = client.models.Game.observeQuery().subscribe({
@@ -180,7 +188,7 @@ function Lobby({ me, name, onOpen, onSignOut }: { me: string; name: PlayerName; 
       error: e => console.warn('games subscription', e),
     })
     return () => sub.unsubscribe()
-  }, [])
+  }, [wake])
 
   const myTurn = (g: Game) => g.status === 'playing' && !!g.turn && sameUser(g.turn, me)
   const rank = (g: Game) => (myTurn(g) ? 0 : g.status === 'playing' ? 1 : 2)
