@@ -96,6 +96,9 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
     else if (justBanked) {
       mood = 'happy'
       line = `${players[event.player].name} banked ${event.points.toLocaleString()}. ${isBot ? quip('readyBot', seed) : quip('ready', seed, { name })}`
+    } else if (you !== undefined && event.kind === 'farkle' && event.player !== current) {
+      // Online the farkled roll is gone by the time you look: say what happened.
+      line = `${players[event.player].name} farkled${event.points ? ` and lost ${event.points.toLocaleString()}` : ''}. ${quip('ready', seed, { name })}`
     } else line = isBot ? quip('readyBot', seed) : quip('ready', seed, { name })
   } else if (activeHint) {
     mood = 'think'
@@ -247,7 +250,7 @@ export default function Board({ state, dispatch, settling, rollMs, muted, onTogg
             <span className="flex gap-1">{[0, 1, 2].map(i => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-brass" style={{ animationDelay: `${i * 120}ms` }} />)}</span>
           </div>
         ) : turnPhase === 'farkled' ? (
-          <Btn tone="rust" onClick={() => dispatch({ type: 'END_TURN' })} disabled={settling}>Pass the dice →</Btn>
+          <Btn tone="rust" onClick={() => dispatch({ type: 'END_TURN' })} disabled={settling}>{you !== undefined ? 'Passing the dice…' : 'Pass the dice →'}</Btn>
         ) : turnPhase === 'ready' ? (
           <Btn tone="brass" onClick={onRoll} disabled={!interactive} pulse>Roll {next} dice</Btn>
         ) : (

@@ -39,6 +39,7 @@ export const KEYS = {
   solo: 'farkle-donkey:solo:v1',
   pass: 'farkle-donkey:pass:v1',
   muted: 'farkle-donkey:muted',
+  alertsAsked: 'farkle-donkey:alerts-asked', // waved off the turn-alerts card
 }
 
 // Amplify keeps an online session in localStorage. A cheap check before loading any of the online code.

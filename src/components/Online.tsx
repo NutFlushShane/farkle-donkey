@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Hub } from 'aws-amplify/utils'
 import { DEFAULT_SETTINGS } from '@/lib/game'
 import {
-  claimHandle, client, confirmEmailCode, currentUserId, hiddenFor, hideGame, myPlayerName, myTurn, newGame, parseState,
-  sameUser, sendEmailCode, setBadge, signInWithGoogle, signOutEverywhere, type Game, type PlayerName,
+  claimHandle, client, confirmEmailCode, currentUserId, hiddenFor, hideGame, markSeen, myPlayerName, myTurn, newGame,
+  parseState, sameUser, sendEmailCode, setBadge, signInWithGoogle, signOutEverywhere, type Game, type PlayerName,
 } from '@/lib/online'
+import { disablePush, enablePush, pushState, refreshPush, type PushState } from '@/lib/push'
 import { buzz, sfx } from '@/lib/sfx'
+import { KEYS, useStored, writeStored } from '@/lib/storage'
 import OnlineGame from './OnlineGame'
 import { Avatar, Credit, HouseRules, Page, Sheet, card, field as input, pill, primary } from './ui'
 
@@ -201,6 +203,7 @@ function Lobby({ me, name, onOpen, onSignOut }: { me: string; name: PlayerName; 
   }, [shown, me])
 
   useTurnAlerts(games === null ? null : yours.map(g => g.id))
+  const push = usePush()
 
   const remove = async (g: Game) => {
     setGone(ids => [...ids, g.id])
@@ -222,6 +225,8 @@ function Lobby({ me, name, onOpen, onSignOut }: { me: string; name: PlayerName; 
       <button onClick={() => setCreating('')} className={`${primary} fade-up flex items-center justify-center gap-2`}>
         <span className="text-2xl leading-none">+</span> New game
       </button>
+
+      <AlertsCard push={push} />
 
       {games === null ? (
         <p className="py-10 text-center text-sand">Shuffling…</p>
@@ -246,7 +251,8 @@ function Lobby({ me, name, onOpen, onSignOut }: { me: string; name: PlayerName; 
       <Sheet open={account} onClose={() => setAccount(false)} title={name.handle}>
         <p className="mb-4 text-[14px] text-sand">Friends start games with you by this name.</p>
         <Invite name={name.handle} />
-        <button onClick={() => { setAccount(false); onSignOut() }} className="mt-3 h-12 w-full rounded-2xl bg-walnut-2 font-semibold text-sand hover:text-cream">Sign out</button>
+        <AlertsRow push={push} />
+        <button onClick={async () => { setAccount(false); await disablePush().catch(() => {}); onSignOut() }} className="mt-3 h-12 w-full rounded-2xl bg-walnut-2 font-semibold text-sand hover:text-cream">Sign out</button>
       </Sheet>
     </Page>
   )
@@ -258,17 +264,116 @@ function useTurnAlerts(ids: string[] | null) {
   const key = ids?.join() ?? null
   useEffect(() => {
     if (ids === null) return
-    if (known.current && ids.some(id => !known.current!.has(id))) {
+    const fresh = !!known.current && ids.some(id => !known.current!.has(id))
+    if (fresh) {
       sfx.turn()
       buzz([40, 60, 40])
     }
+    markSeen(fresh) // the list is in front of me: no push needed
     known.current = new Set(ids)
     document.title = ids.length ? `(${ids.length}) Your turn · Farkle` : 'Farkle — Prosper Donkey'
     setBadge(ids.length)
     // ids is a fresh array each render; key is what changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
-  useEffect(() => () => { document.title = 'Farkle — Prosper Donkey' }, [])
+  useEffect(() => {
+    const onWake = () => markSeen()
+    document.addEventListener('visibilitychange', onWake)
+    return () => {
+      document.removeEventListener('visibilitychange', onWake)
+      document.title = 'Farkle — Prosper Donkey'
+    }
+  }, [])
+}
+
+// ---------------------------------------------------------------------------
+// Turn alerts (push notifications)
+
+type Push = { state: PushState; busy: boolean; error: string | null; on: () => void; off: () => void }
+
+function usePush(): Push {
+  const [state, setState] = useState<PushState>('loading')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    pushState().then(setState).catch(() => setState('unsupported'))
+    void refreshPush()
+  }, [])
+  const run = (f: () => Promise<PushState>) => async () => {
+    setBusy(true)
+    setError(null)
+    try { setState(await f()) } catch (e) { setError(message(e)) } finally { setBusy(false) }
+  }
+  return { state, busy, error, on: run(enablePush), off: run(disablePush) }
+}
+
+const SHARE_ICON = (
+  <svg viewBox="0 0 24 24" className="mx-0.5 inline h-4 w-4 align-[-3px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Share">
+    <path d="M12 3v12" /><path d="m7 8 5-5 5 5" /><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+  </svg>
+)
+
+function InstallSteps() {
+  return <>On iPhone, add Farkle to your Home Screen first: tap {SHARE_ICON} then <b className="text-cream">Add to Home Screen</b>, and open Farkle from there.</>
+}
+
+// Asks once, near the top of the list, until it's on or waved off.
+function AlertsCard({ push }: { push: Push }) {
+  const waved = useStored(KEYS.alertsAsked) === '1'
+  if (waved || (push.state !== 'off' && push.state !== 'install')) return null
+  return (
+    <section className="fade-up mt-3 flex items-start gap-3 rounded-3xl bg-felt/40 p-4 ring-1 ring-brass/25">
+      <BellIcon />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">Get a nudge when it’s your turn</p>
+        <p className="mt-0.5 text-[13px] leading-snug text-sand">
+          {push.state === 'install' ? <InstallSteps /> : 'A notification when the dice come back to you and you’re not looking.'}
+        </p>
+        <div className="mt-3 flex items-center gap-2">
+          {push.state === 'off' && (
+            <button onClick={push.on} disabled={push.busy} className="rounded-full bg-cream px-4 py-2 text-[14px] font-semibold text-walnut disabled:opacity-50">Turn on alerts</button>
+          )}
+          <button onClick={() => writeStored(KEYS.alertsAsked, '1')} className="rounded-full px-3 py-2 text-[14px] font-medium text-sand hover:text-cream">Not now</button>
+        </div>
+        <Problem text={push.error} />
+      </div>
+    </section>
+  )
+}
+
+function AlertsRow({ push }: { push: Push }) {
+  const note: Record<PushState, React.ReactNode> = {
+    loading: '…',
+    on: 'On for this device.',
+    off: 'Off for this device.',
+    install: <InstallSteps />,
+    denied: 'Blocked in this browser’s settings. Allow notifications for this site to turn them on.',
+    unsupported: 'This browser can’t show notifications.',
+  }
+  return (
+    <div className="mt-3 flex items-center gap-3 rounded-2xl bg-walnut-2 px-4 py-3">
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold">Turn alerts</span>
+        <span className="block text-[13px] leading-snug text-muted">{note[push.state]}</span>
+        <Problem text={push.error} />
+      </span>
+      {(push.state === 'on' || push.state === 'off') && (
+        <button onClick={push.state === 'on' ? push.off : push.on} disabled={push.busy} className={`flex-none rounded-full px-3.5 py-1.5 text-[13px] font-semibold disabled:opacity-50 ${push.state === 'on' ? 'bg-walnut-3 text-sand' : 'bg-cream text-walnut'}`}>
+          {push.state === 'on' ? 'Turn off' : 'Turn on'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function BellIcon() {
+  return (
+    <span className="grid h-10 w-10 flex-none place-items-center rounded-full bg-felt text-brass-bright ring-1 ring-brass/40">
+      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+      </svg>
+    </span>
+  )
 }
 
 function Section({ title, games, me, onOpen, onRemove, onRematch }: {

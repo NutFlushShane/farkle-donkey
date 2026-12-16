@@ -5,7 +5,7 @@ export const farkleApi = defineFunction({
   name: 'farkle-api',
   entry: './handler.ts',
   resourceGroupName: 'data',
-  runtime: 22,
+  runtime: 24,
   memoryMB: 512,
   timeoutSeconds: 10,
 })

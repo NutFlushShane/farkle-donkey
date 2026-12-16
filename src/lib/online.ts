@@ -111,3 +111,22 @@ export function setBadge(n: number) {
   const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
   void (n ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => {})
 }
+
+// ---------------------------------------------------------------------------
+// Push notifications and "seen": see amplify/functions/farkle-push.
+
+export const savePush = async (s: PushSubscription) => {
+  const j = s.toJSON()
+  return unwrap(await client.mutations.savePush({ endpoint: s.endpoint, p256dh: j.keys?.p256dh ?? '', auth: j.keys?.auth ?? '' }))
+}
+export const dropPush = async (endpoint: string) => unwrap(await client.mutations.dropPush({ endpoint }))
+
+// Tells the server an online page is in front of me, so turns that reached me before now don't need a push.
+// At most every 15 seconds unless `now` (a turn just reached me on screen).
+let lastSeen = 0
+export function markSeen(now = false) {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+  if (!now && Date.now() - lastSeen < 15_000) return
+  lastSeen = Date.now()
+  void client.mutations.seen().catch(() => {})
+}
