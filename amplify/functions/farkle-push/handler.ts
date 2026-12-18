@@ -75,7 +75,7 @@ async function deliver(job: PushJob) {
 
   await Promise.all(
     subs.map(sub =>
-      sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 60 * 60 * 12, urgency: 'high' }).catch(async err => {
+      sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 60 * 60 * 12, urgency: 'high', timeout: 5_000 }).catch(async err => {
         // Unsubscribed, or the app was removed: forget this browser.
         if (err instanceof WebPushError && (err.statusCode === 404 || err.statusCode === 410)) await client.models.PushSub.delete({ id: sub.id })
         else console.error('push send', err)

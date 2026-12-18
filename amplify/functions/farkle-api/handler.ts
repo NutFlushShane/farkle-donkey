@@ -10,7 +10,8 @@ import { initialState, reducer, type Action, type GameState } from '../../../src
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env)
 Amplify.configure(resourceConfig, libraryOptions)
 const client = generateClient<Schema>({ authMode: 'iam' })
-const sqs = new SQSClient()
+// A slow queue is no reason to hold up a move.
+const sqs = new SQSClient({ requestHandler: { connectionTimeout: 1_000, requestTimeout: 2_000 } })
 
 type Event = Parameters<Schema['move']['functionHandler']>[0]
 type Game = Schema['Game']['type']
@@ -110,8 +111,28 @@ async function newGame(me: string, opponent: string, target: number, openingMin:
   return out(data)
 }
 
+// AppSync can have a bad hour (Dec 17, 2026): calls that usually take 100 ms took seconds, and some hung for
+// a minute. Give a call a few seconds, then ask once more. Repeating is safe: reads change nothing, and a game
+// update only lands once, because it is conditional on the version.
+const SLOW = 'The table is slow right now. Try again.'
+async function patient<T>(f: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const call = f()
+    call.catch(() => {}) // if we stop waiting on it, its failure is no one's business
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(SLOW)), 6_000)))
+    try {
+      return await Promise.race([call, late])
+    } catch (e) {
+      if (attempt === 2 || (e as Error).message !== SLOW) throw e
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}
+
 async function move(me: string, gameId: string, action: string, keep: number[], version: number) {
-  const { data: game } = await client.models.Game.get({ id: gameId })
+  const { data: game } = await patient(() => client.models.Game.get({ id: gameId }))
   if (!game) throw new Error('Game not found')
   const seat = game.playerIds.findIndex(id => userOf(id) === userOf(me))
   if (seat < 0) throw new Error('Not your game')
@@ -162,7 +183,7 @@ async function move(me: string, gameId: string, action: string, keep: number[], 
   const passed = turn !== game.turn
   const now = new Date().toISOString()
   try {
-    const res = (await client.graphql({
+    const res = (await patient(() => client.graphql({
       query: UPDATE_GAME,
       variables: {
         input: {
@@ -177,7 +198,7 @@ async function move(me: string, gameId: string, action: string, keep: number[], 
         },
         condition: { version: { eq: version } },
       },
-    })) as { data?: { updateGame?: Game } }
+    }) as Promise<unknown>)) as { data?: { updateGame?: Game } }
     const updated = res.data?.updateGame
     if (!updated) throw new Error('Couldn’t save that move. Try again.')
     // Let the others know when it's on them now, or it's over. Not me: I'm right here.
@@ -189,7 +210,7 @@ async function move(me: string, gameId: string, action: string, keep: number[], 
     const errors = (e as { errors?: { errorType?: string; message: string }[] }).errors
     // The other player got in first between our read and write: send back what's there now.
     if (errors?.some(x => /conditional/i.test(`${x.errorType} ${x.message}`))) {
-      const { data: fresh } = await client.models.Game.get({ id: game.id })
+      const { data: fresh } = await patient(() => client.models.Game.get({ id: game.id }))
       if (fresh) return out(fresh)
     }
     throw e

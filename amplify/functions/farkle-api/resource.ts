@@ -7,5 +7,5 @@ export const farkleApi = defineFunction({
   resourceGroupName: 'data',
   runtime: 24,
   memoryMB: 512,
-  timeoutSeconds: 10,
+  timeoutSeconds: 25, // AppSync waits up to 30 s; a slow AppSync gets time to answer
 })

@@ -177,11 +177,19 @@ function Lobby({ me, name, onOpen, onSignOut }: { me: string; name: PlayerName; 
   }, [])
 
   useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | undefined
     const sub = client.models.Game.observeQuery().subscribe({
       next: ({ items }) => setGames([...items]),
-      error: e => console.warn('games subscription', e),
+      // The live list dropped: start it again in a moment.
+      error: e => {
+        console.warn('games subscription', e)
+        retry = setTimeout(() => setWake(n => n + 1), 3_000)
+      },
     })
-    return () => sub.unsubscribe()
+    return () => {
+      clearTimeout(retry)
+      sub.unsubscribe()
+    }
   }, [wake])
 
   const shown = useMemo(

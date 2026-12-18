@@ -25,10 +25,19 @@ export default function OnlineGame({ id, me, onBack }: { id: string; me: string;
         .catch(() => alive && setGame(prev => prev ?? null))
         .finally(() => alive && setSyncing(false))
     load()
-    const sub = client.models.Game.onUpdate({ filter: { id: { eq: id } } }).subscribe({
-      next: g => setGame(prev => newer(prev, g)),
-      error: e => console.warn('game subscription', e),
-    })
+    // If the live feed drops (a bad network, or AppSync having a bad day), reconnect and catch up.
+    let sub: { unsubscribe: () => void } | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const listen = () => {
+      sub = client.models.Game.onUpdate({ filter: { id: { eq: id } } }).subscribe({
+        next: g => setGame(prev => newer(prev, g)),
+        error: e => {
+          console.warn('game subscription', e)
+          retry = setTimeout(() => alive && (listen(), load()), 3_000)
+        },
+      })
+    }
+    listen()
     // Phones drop the socket when they sleep: catch up when the app comes back, and hold the buttons until
     // we have, so a tap doesn't go out against the table as it was before the phone slept.
     const wake = () => {
@@ -41,7 +50,8 @@ export default function OnlineGame({ id, me, onBack }: { id: string; me: string;
     addEventListener('online', wake)
     return () => {
       alive = false
-      sub.unsubscribe()
+      clearTimeout(retry)
+      sub?.unsubscribe()
       document.removeEventListener('visibilitychange', wake)
       removeEventListener('pageshow', wake)
       removeEventListener('online', wake)
@@ -57,6 +67,12 @@ export default function OnlineGame({ id, me, onBack }: { id: string; me: string;
       </div>
     )
   return <Table key={game.id} game={game} me={me} syncing={syncing} onGame={g => setGame(prev => newer(prev, g))} onBack={onBack} />
+}
+
+// The game's own answers ("Not your turn") are worth showing as they are; a timeout or network failure isn't.
+const friendly = (e: unknown) => {
+  const m = (e as Error)?.message ?? ''
+  return !m || /timed out|timeout|network|fetch|failed|unhandled|lambda|connection/i.test(m) ? 'The table is slow right now. Try again.' : m
 }
 
 const FARKLE_HOLD_MS = 1600 // how long a farkle stays on the table, after the dice land, before the dice pass
@@ -121,7 +137,10 @@ function Table({ game, me, syncing, onGame, onBack }: { game: Game; me: string; 
       // If the table had moved on without us, this is the table as it is now: the move wasn't made.
       onGame(await sendMove(game, action, keep))
     } catch (e) {
-      setError((e as Error).message || 'Couldn’t reach the table. Try again.')
+      // A slow or dropped connection can lose the answer but not the move: look before saying it failed.
+      const now = await fetchGame(game.id).catch(() => null)
+      if (now && now.version > game.version) onGame(now)
+      else setError(friendly(e))
     } finally {
       setPending(false)
     }
